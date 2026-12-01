@@ -16,7 +16,7 @@ Pravopys.config = {
 
   // OAuth Client ID (тип Web application). Публічний ідентифікатор, не секрет.
   // Приклад: "123456789012-abcdefg.apps.googleusercontent.com"
-  googleClientId: "",
+  googleClientId: "609756018546-j536cbvin2kav1n870sefu35ijvojqfd.apps.googleusercontent.com",
 
   // Посилання для бейджа «§» у довіднику (лише гіперпосилання, сайт його не завантажує).
   pravopysPdfUrl: "https://mon.gov.ua/static-objects/mon/sites/1/zagalna%20serednya/Pravopys.2019/ukr.pravopys-2019.pdf"
