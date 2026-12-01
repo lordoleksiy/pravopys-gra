@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snapshot контенту — Правопис-гра</title>
+  <style>
+    body { font: 16px/1.45 system-ui, sans-serif; background: #F8F7F2; color: #202321; max-width: 900px; margin: 0 auto; padding: 16px; }
+    button { font: 700 16px system-ui, sans-serif; padding: 10px 16px; border: 2px solid #202321; border-radius: 12px; background: #F8F7F2; box-shadow: 3px 3px 0 #202321; cursor: pointer; margin: 0 8px 8px 0; }
+    button:active { transform: translate(3px, 3px); box-shadow: none; }
+    textarea { width: 100%; height: 360px; font: 13px ui-monospace, Consolas, monospace; border: 2px solid #202321; border-radius: 10px; padding: 8px; }
+    .err { color: #D93A3A; } .ok { color: #13924A; }
+    li { margin-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <h1>Snapshot: Таблиця → data/bundled.js</h1>
+  <p>Інструмент розробника (ТЗ § 9.2, необовʼязково). Читає Таблицю будь-якого робочого простору через gviz,
+    перевіряє її і формує новий <code>data/bundled.js</code>. Збережіть файл у <code>data/</code> і закомітьте.</p>
+  <p>Відкривайте цю сторінку з GitHub Pages або локального сервера — з <code>file://</code> Google не віддає CSV.</p>
+  <p><label>Посилання класу або ID Таблиці<br>
+    <input id="ws" style="width:100%;font:15px system-ui;padding:8px;border:2px solid #202321;border-radius:10px" placeholder="https://…/#/c/1AbC…?k=5-А"></label></p>
+  <p><button id="load">Завантажити з Таблиці</button><button id="dl" disabled>Зберегти bundled.js</button></p>
+  <div id="status"></div>
+  <ul id="issues"></ul>
+  <textarea id="out" readonly placeholder="Тут зʼявиться вміст data/bundled.js"></textarea>
+
+  <script src="../config.js"></script>
+  <script src="../js/progress.js"></script>
+  <script src="../js/content.js"></script>
+  <script>
+    (function (P) {
+      var status = document.getElementById('status'), out = document.getElementById('out');
+      var issues = document.getElementById('issues'), dl = document.getElementById('dl');
+
+      function q(s) { return JSON.stringify(s); }
+      function row(kind, o) {
+        var parts = P.content.FIELDS[kind].map(function (f) {
+          var v = o[f];
+          if (f === 'order') return f + ': ' + (isFinite(parseFloat(v)) ? parseFloat(v) : q(v || ''));
+          if (f === 'isException' || f === 'verified') return f + ': ' + /^(true|1|так|істина|истина|yes)$/i.test(String(v).trim());
+          return f + ': ' + q(String(v == null ? '' : v).trim().replace(/['’]/g, 'ʼ'));
+        });
+        return '    { ' + parts.join(', ') + ' }';
+      }
+
+      document.getElementById('load').addEventListener('click', function () {
+        var raw = document.getElementById('ws').value.trim();
+        var m = /#\/c\/([A-Za-z0-9_-]+)/.exec(raw) || /\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(raw);
+        var id = m ? m[1] : raw;
+        if (!P.content.isWorkspaceId(id)) {
+          status.innerHTML = '<p class="err">Вставте посилання класу (…#/c/&lt;ID&gt;) або ID Таблиці.</p>';
+          return;
+        }
+        status.textContent = 'Завантаження…';
+        Promise.all(['topics', 'rules', 'words'].map(function (k) {
+          return fetch(P.content.gvizUrl(id, k), { cache: 'no-store' }).then(function (r) {
+            if (!r.ok) throw new Error(k + ': HTTP ' + r.status);
+            return r.text();
+          }).then(function (t) {
+            if (/^\s*</.test(t)) throw new Error(k + ': не CSV (Таблиця не відкрита за посиланням?)');
+            return P.content.toObjects(P.content.parseCSV(t), k);
+          });
+        })).then(function (lists) {
+          var sheet = { topics: lists[0], rules: lists[1], words: lists[2] };
+          var check = P.content.build({}, sheet);
+          issues.innerHTML = check.errors.map(function (e) {
+            return '<li class="err">' + P.util.esc(e.where + ': ' + e.msg) + '</li>';
+          }).join('');
+          var text = '/*\n * data/bundled.js — вбудована копія контенту (запасний варіант, P10).\n' +
+            ' * Згенеровано tools/snapshot.html ' + new Date().toISOString() + '\n */\n' +
+            'window.Pravopys = window.Pravopys || {};\n\nPravopys.bundled = {\n' +
+            ['topics', 'rules', 'words'].map(function (k) {
+              return '  ' + k + ': [\n' + sheet[k].map(function (o) { return row(k, o); }).join(',\n') + '\n  ]';
+            }).join(',\n') + '\n};\n';
+          out.value = text;
+          dl.disabled = false;
+          status.innerHTML = '<p class="ok">Готово: тем ' + sheet.topics.length + ', правил ' + sheet.rules.length +
+            ', слів ' + sheet.words.length + '. Помилок: ' + check.errors.length +
+            (check.errors.length ? ' (невалідні рядки гра пропустить)' : '') + '.</p>';
+        }).catch(function (e) {
+          status.innerHTML = '<p class="err">Не вдалося: ' + P.util.esc(e.message) + '</p>';
+        });
+      });
+
+      dl.addEventListener('click', function () {
+        var blob = new Blob([out.value], { type: 'text/javascript;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'bundled.js';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      });
+    })(window.Pravopys);
+  </script>
+</body>
+</html>

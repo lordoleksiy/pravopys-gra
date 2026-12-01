@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 120" width="600" height="120">
+  <!--
+    Спрайт ілюстрацій тем і правил: клітинки 120×120 у ряд.
+    Порядок клітинок збігається з SPRITE у js/app.js:
+      0 apostrophe · 1 rule-apostrophe-labial · 2 rule-apostrophe-r
+      3 rule-apostrophe-prefix · 4 rule-apostrophe-no (no-cluster, no-soft-r)
+    Палітра ТЗ § 11, контур 2 px графіт.
+  -->
+  <view id="apostrophe" viewBox="0 0 120 120"/>
+  <view id="rule-apostrophe-labial" viewBox="120 0 120 120"/>
+  <view id="rule-apostrophe-r" viewBox="240 0 120 120"/>
+  <view id="rule-apostrophe-prefix" viewBox="360 0 120 120"/>
+  <view id="rule-apostrophe-no" viewBox="480 0 120 120"/>
+
+  <g stroke="#202321" stroke-width="2" stroke-linejoin="round">
+    <!-- 0: тема «Апостроф» (лежить на синій плитці) -->
+    <g>
+      <circle cx="60" cy="60" r="44" fill="#F8F7F2"/>
+      <rect x="10" y="10" width="22" height="22" rx="3" fill="#7A3BE0" transform="rotate(15 21 21)"/>
+      <polygon points="88,72 114,110 66,110" fill="#E8650A"/>
+      <circle cx="58" cy="46" r="15" fill="#202321"/>
+      <polygon points="66,54 74,59 54,92 47,88" fill="#202321"/>
+      <circle cx="54" cy="42" r="4" fill="#F8F7F2" stroke="none"/>
+    </g>
+
+    <!-- 1: апостроф після губних -->
+    <g transform="translate(120 0)">
+      <rect x="6" y="6" width="108" height="108" rx="14" fill="#2457E6"/>
+      <path d="M22 64 Q40 34 60 50 Q80 34 98 64 Z" fill="#E8650A"/>
+      <path d="M22 64 Q60 100 98 64 Z" fill="#D93A3A"/>
+      <circle cx="92" cy="24" r="8" fill="#F8F7F2"/>
+      <polygon points="96,29 100,32 90,46 86,44" fill="#F8F7F2"/>
+    </g>
+
+    <!-- 2: апостроф після р -->
+    <g transform="translate(240 0)">
+      <rect x="6" y="6" width="108" height="108" rx="14" fill="#F8F7F2"/>
+      <rect x="24" y="22" width="16" height="76" rx="2" fill="#2457E6"/>
+      <path d="M40 22 H56 A20 20 0 0 1 56 62 H40 Z" fill="#2457E6"/>
+      <circle cx="56" cy="42" r="6" fill="#F8F7F2"/>
+      <circle cx="88" cy="34" r="10" fill="#E8650A"/>
+      <polygon points="93,41 99,44 86,64 80,61" fill="#E8650A"/>
+      <rect x="74" y="84" width="24" height="14" rx="3" fill="#13924A"/>
+    </g>
+
+    <!-- 3: апостроф після префікса -->
+    <g transform="translate(360 0)">
+      <rect x="6" y="6" width="108" height="108" rx="14" fill="#F8F7F2"/>
+      <polygon points="18,16 38,16 28,32" fill="#7A3BE0"/>
+      <rect x="12" y="48" width="38" height="40" rx="6" fill="#E8650A"/>
+      <rect x="70" y="48" width="38" height="40" rx="6" fill="#2457E6"/>
+      <circle cx="60" cy="40" r="7" fill="#202321"/>
+      <polygon points="63,45 68,47 59,62 55,60" fill="#202321"/>
+      <rect x="12" y="96" width="96" height="6" rx="3" fill="#202321" stroke="none"/>
+    </g>
+
+    <!-- 4: апостроф не пишемо -->
+    <g transform="translate(480 0)">
+      <rect x="6" y="6" width="108" height="108" rx="14" fill="#13924A"/>
+      <circle cx="60" cy="60" r="38" fill="#F8F7F2"/>
+      <circle cx="58" cy="48" r="12" fill="#202321"/>
+      <polygon points="64,55 70,59 54,84 48,81" fill="#202321"/>
+      <rect x="20" y="54" width="80" height="12" rx="4" fill="#D93A3A" transform="rotate(-40 60 60)"/>
+    </g>
+  </g>
+</svg>

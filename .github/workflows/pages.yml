@@ -1,0 +1,73 @@
+name: CI & Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JS syntax check
+        run: |
+          set -e
+          for f in config.js data/*.js js/*.js; do
+            node --check "$f"
+            echo "ok  $f"
+          done
+
+      - name: Local references in HTML exist
+        run: |
+          set -e
+          fail=0
+          for html in index.html privacy.html; do
+            for ref in $(grep -oE '(src|href)="[^"#:]+"' "$html" | sed -E 's/^(src|href)="//; s/"$//'); do
+              if [ ! -e "$ref" ]; then
+                echo "::error file=$html::missing $ref"; fail=1
+              fi
+            done
+          done
+          exit $fail
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site folder
+        run: |
+          mkdir _site
+          cp -r index.html privacy.html styles.css config.js data js img fonts tools _site/
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
