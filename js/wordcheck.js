@@ -13,6 +13,9 @@
   var LT_MAX_BYTES = 15000;
   var LT_TIMEOUT_MS = 10000;
   var IGNORED_ISSUES = ['typographical', 'whitespace', 'style'];
+  // Кожна форма — окремий абзац: якщо форми йдуть одним «реченням» через \n, LanguageTool
+  // відповідає 400 «ErrorRateTooHigh» (перевірено на вбудованих словах 08.12.2026).
+  var LT_SEP = '\n\n';
 
   var LT_CREDIT_HTML = 'Перевірка словником: <a href="https://languagetool.org" target="_blank" rel="noopener">LanguageTool</a>';
 
@@ -150,7 +153,7 @@
   function batches(forms) {
     var res = [], cur = [], bytes = 0;
     forms.forEach(function (f) {
-      var b = f.length * 2 + 1;
+      var b = f.length * 6 + 6; // кирилиця в URL-кодуванні — до 6 байтів на літеру
       if (cur.length && (cur.length >= LT_MAX_FORMS || bytes + b > LT_MAX_BYTES)) {
         res.push(cur); cur = []; bytes = 0;
       }
@@ -163,7 +166,7 @@
   function requestBatch(list) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, LT_TIMEOUT_MS) : null;
-    var init = { method: 'POST', body: new URLSearchParams({ text: list.join('\n'), language: 'uk' }) };
+    var init = { method: 'POST', body: new URLSearchParams({ text: list.join(LT_SEP), language: 'uk' }) };
     if (ctl) init.signal = ctl.signal;
     return fetch(LT_URL, init).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -171,7 +174,7 @@
     }).then(function (j) {
       if (timer) clearTimeout(timer);
       var starts = [], pos = 0, known = {};
-      list.forEach(function (f) { starts.push(pos); pos += f.length + 1; });
+      list.forEach(function (f) { starts.push(pos); pos += f.length + LT_SEP.length; });
       list.forEach(function (f) { known[f] = true; });
       (j.matches || []).forEach(function (m) {
         var t = m.rule && m.rule.issueType;
