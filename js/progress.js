@@ -1,6 +1,6 @@
 /*
  * progress.js — обгортка над localStorage (усе в try/catch) і прогрес учня:
- * зірки, колекція карток, профіль (ім'я/клас), останній результат.
+ * зірки, колекція карток, «слабкі слова», спроби, профіль (ім'я/клас), останній результат.
  * Якщо localStorage недоступний (приватний режим), гра працює без збереження.
  */
 (function (P) {
@@ -81,6 +81,38 @@
     },
     saveProfile: function (p) {
       set('profile', { name: p.name || '', className: p.className || '' });
+    },
+    /**
+     * «Слабкі слова» (ТЗ § 4): помилка робить слово слабким; воно зникає з повтору
+     * після двох правильних відповідей поспіль.
+     */
+    recordAnswer: function (wordId, correct) {
+      var weak = get('weak', {}) || {};
+      if (!correct) weak[wordId] = { ok: 0, at: Date.now() };
+      else if (weak[wordId]) {
+        weak[wordId].ok = (weak[wordId].ok || 0) + 1;
+        if (weak[wordId].ok >= 2) delete weak[wordId];
+      } else return;
+      set('weak', weak);
+    },
+    weak: function () {
+      return get('weak', {}) || {};
+    },
+    isWeak: function (wordId) {
+      return !!this.weak()[wordId];
+    },
+    /** Номер спроби контрольної (теми або контрольної вчителя) на цьому телефоні. */
+    nextAttempt: function (key) {
+      var a = get('attempts', {}) || {};
+      a[key] = (a[key] || 0) + 1;
+      set('attempts', a);
+      return a[key];
+    },
+    onboarded: function () {
+      return !!get('onboarded', false);
+    },
+    setOnboarded: function () {
+      set('onboarded', true);
     },
     lastResult: function () {
       return get('lastResult', null);

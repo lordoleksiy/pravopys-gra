@@ -13,15 +13,6 @@
       '<p><a class="btn btn-primary" href="#/">На головну</a></p>');
   }
 
-  function wordImage(w) {
-    if (!w.image) return '';
-    if (/^https:\/\//.test(w.image)) {
-      return '<figure class="word-img"><img src="' + esc(w.image) + '" alt="" loading="lazy" ' +
-        'onerror="this.parentNode.remove()"><figcaption>' + esc(w.imageCredit) + '</figcaption></figure>';
-    }
-    return '<span class="word-emoji" aria-hidden="true">' + esc(w.image) + '</span>';
-  }
-
   function renderTopic(el, topicId, setScreen) {
     var t = P.content.topic(topicId);
     if (!t) { notFound(setScreen); return; }
@@ -47,13 +38,17 @@
       exceptions.map(function (w) {
         return '<li class="card ex"><span class="ex-word">' + ui.wordFull(w) + '</span>' +
           '<span class="ex-why">' + esc(w.explanation) + '</span>' + ui.paraBadge(w.paragraph) +
-          (w.verified ? '' : '<span class="chip chip-warn" title="Слово ще не звірене вчителем">не звірено</span>') +
+          (w.admitted ? '' : '<span class="chip chip-warn" title="Слово ще не перевірене вчителем">не перевірено</span>') +
           '</li>';
       }).join('') + '</ul></section>' : '';
 
     var quizBtn = quiz.ok
-      ? '<a class="btn btn-primary" href="#/play/quiz/' + encodeURIComponent(t.id) + '">Контрольна</a>'
-      : '<button class="btn btn-primary" type="button" disabled aria-describedby="quiz-hint">Контрольна</button>';
+      ? '<a class="btn btn-primary btn-mode" href="#/play/quiz/' + encodeURIComponent(t.id) + '">Контрольна<small>оцінка вчителю</small></a>'
+      : '<button class="btn btn-primary btn-mode" type="button" disabled aria-describedby="quiz-hint">Контрольна<small>оцінка вчителю</small></button>';
+    var weak = P.progress.weak();
+    var weakN = P.content.wordsOf(t.id).filter(function (w) { return weak[w.id]; }).length;
+    var fixLink = weakN ? '<a class="dock-fix" href="#/play/fix/' + encodeURIComponent(t.id) + '">Виправ помилки: ' +
+      weakN + ' ' + P.ui.plural(weakN, 'слово', 'слова', 'слів') + ' →</a>' : '';
     var quizHint = quiz.ok ? '' :
       '<p id="quiz-hint" class="dock-hint">Контрольна стане доступною, коли в темі буде ≥ ' + quiz.need +
       ' перевірених слів (зараз ' + quiz.have + ').</p>';
@@ -68,8 +63,8 @@
       '<section class="section rules" aria-label="Правила" style="' + ui.topicStyle(t) + '">' + rulesHtml + '</section>' +
       '<div style="' + ui.topicStyle(t) + '">' + exHtml + '</div>' +
       '<div class="dock-space"></div>' +
-      '<nav class="dock" aria-label="Почати гру">' + quizHint +
-      '<div class="dock-row"><a class="btn btn-milk" href="#/play/training/' + encodeURIComponent(t.id) + '">Тренування</a>' +
+      '<nav class="dock" aria-label="Почати гру">' + fixLink + quizHint +
+      '<div class="dock-row"><a class="btn btn-milk btn-mode" href="#/play/training/' + encodeURIComponent(t.id) + '">Тренування<small>без оцінки</small></a>' +
       quizBtn + '</div></nav>');
   }
 
@@ -86,7 +81,7 @@
           if (!have[w.id]) {
             return '<div class="ccard ccard-closed" aria-label="Закрита картка"><span>?</span></div>';
           }
-          return '<article class="ccard ccard-open">' + wordImage(w) +
+          return '<article class="ccard ccard-open">' +
             '<span class="ccard-word">' + ui.wordFull(w) + '</span>' +
             '<span class="ccard-why">' + esc(w.explanation) + '</span>' + ui.paraBadge(w.paragraph) + '</article>';
         }).join('') + '</div></section>';

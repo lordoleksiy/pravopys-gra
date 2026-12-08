@@ -1,19 +1,19 @@
 /*
- * content.js — шари контенту (ТЗ § 8.1) і валідація (ТЗ § 9.3).
- *   1. data/bundled.js        — завжди є, працює з file:// і офлайн
- *   2. localStorage "content" — остання успішно завантажена Таблиця
- *   3. Таблиця робочого простору (gviz CSV) — у фоні, таймаут networkTimeoutMs
- * Робочий простір = ID Таблиці контенту вчителя (з посилання класу #/c/<ID>).
- * Таблиця перекриває вбудовану копію за id. Невалідні рядки пропускаються
- * й потрапляють у звіт вкладки «Контент» кабінету. Лист settings дає адресу
- * Форми результатів і номери полів entry.N (ТЗ § 9.1).
+ * content.js — шари контенту (ТЗ § 8.1) і валідація (ТЗ § 9.4).
+ *   1. data/bundled.js        — вбудований контент, завжди є, працює з file:// і офлайн
+ *   2. localStorage "content" — остання успішно завантажена Таблиця вчителя
+ *   3. Таблиця вчителя (gviz CSV) — у фоні, таймаут networkTimeoutMs
+ * Таблиця містить лише ВЛАСНІ теми, правила, слова й контрольні вчителя; вони
+ * додаються до вбудованих. Вбудовані id зарезервовані. Невалідні рядки
+ * пропускаються й потрапляють на вкладку «Слова» кабінету з номером рядка.
+ * Лист settings дає адресу Форми результатів і номери полів entry.N.
  */
 (function (P) {
   'use strict';
 
   var APOS = 'ʼ';      // ʼ
   var NOTHING = '—';        // «нічого» у options/answer
-  var KINDS = ['topics', 'rules', 'words'];
+  var KINDS = ['topics', 'rules', 'words', 'tests'];
   var WS_RE = /^[A-Za-z0-9_-]{20,100}$/;
 
   var PALETTE = {
@@ -26,14 +26,20 @@
   };
   var PALETTE_NAMES = Object.keys(PALETTE);
 
+  // Стовпці листів Таблиці (ТЗ § 9.1). Вбудований контент має той самий формат.
   var FIELDS = {
-    topics: ['id', 'title', 'color', 'illustration', 'order', 'paragraphs'],
-    rules: ['id', 'topic', 'title', 'text', 'examples', 'paragraph'],
+    topics: ['id', 'title', 'color', 'illustration', 'order', 'paragraphs', 'example'],
+    rules: ['id', 'topic', 'title', 'text', 'examples', 'paragraph', 'example'],
     words: ['id', 'topic', 'display', 'options', 'answer', 'full', 'ruleId', 'paragraph',
-      'isException', 'explanation', 'image', 'imageCredit', 'verified', 'verifiedBy']
+      'isException', 'explanation', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example'],
+    tests: ['id', 'title', 'topics', 'wordIds', 'size', 'className', 'createdAt', 'example']
   };
+  // Без цих стовпців лист не наш (gviz на неіснуючий лист віддає перший лист Таблиці).
+  var REQUIRED = { topics: ['id', 'title'], rules: ['id', 'topic', 'text'], words: ['id', 'display', 'answer'], tests: ['id', 'wordids'] };
+  var ID_PREFIX = { topics: 't-', rules: 'r-', words: 'w-', tests: 'q-' };
   // Поля, у яких апостроф не виправляємо (ідентифікатори й адреси).
-  var NO_APOS_FIX = { id: 1, topic: 1, ruleId: 1, color: 1, illustration: 1, image: 1, order: 1 };
+  var NO_APOS_FIX = { id: 1, topic: 1, topics: 1, ruleId: 1, wordIds: 1, color: 1, illustration: 1, order: 1, size: 1,
+    autoCheck: 1, verified: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
 
   /* ---------- утиліти ---------- */
 
@@ -71,12 +77,14 @@
     return s === 'true' || s === '1' || s === 'так' || s === 'істина' || s === 'истина' || s === 'yes';
   }
 
-  var EMOJI_RE = (function () {
-    try { return new RegExp('^(?:\\p{Extended_Pictographic}|\\p{Emoji_Component}|\\uFE0F|\\u200D)+$', 'u'); }
-    catch (e) { return /^[\uD800-\uDBFF][\uDC00-\uDFFF](?:️)?$/; }
-  })();
+  /** Новий id власного запису: префікс + 5 випадкових символів (ТЗ § 9.1). */
+  function newId(kind) {
+    var abc = 'abcdefghijkmnpqrstuvwxyz23456789', out = '';
+    for (var i = 0; i < 5; i++) out += abc[Math.floor(Math.random() * abc.length)];
+    return (ID_PREFIX[kind] || 'x-') + out;
+  }
 
-  P.util = { hash53: hash53, esc: esc, isUrl: isUrl, APOS: APOS, NOTHING: NOTHING };
+  P.util = { hash53: hash53, esc: esc, isUrl: isUrl, parseBool: parseBool, newId: newId, APOS: APOS, NOTHING: NOTHING };
 
   /* ---------- налаштування ---------- */
 
@@ -165,6 +173,7 @@
   function toObjects(rows, kind) {
     if (!rows.length) return [];
     var header = rows[0].map(function (h) { return String(h).trim().toLowerCase(); });
+    if (REQUIRED[kind] && REQUIRED[kind].some(function (f) { return header.indexOf(f) < 0; })) return [];
     var idx = {};
     FIELDS[kind].forEach(function (f) { idx[f] = header.indexOf(f.toLowerCase()); });
     var out = [];
@@ -181,14 +190,45 @@
   /* ---------- збирання й валідація ---------- */
 
   function originLabel(o) {
-    return o.src === 'sheet' ? o.kind + ', рядок ' + o.row : 'вбудована копія, ' + o.kind + ' №' + o.row;
+    return o.src === 'sheet' ? 'лист ' + o.kind + ', рядок ' + o.row : 'вбудована копія, ' + o.kind + ' №' + o.row;
   }
 
+  function splitList(v, sep) {
+    return String(v || '').split(sep).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  /** Варіанти з рядка «ʼ | — | ь»; «-» і «–» означають «нічого». */
+  function parseOptions(v) {
+    return splitList(v, '|').map(function (s) { return (s === '-' || s === '–') ? NOTHING : s; });
+  }
+
+  /** Помилки слова за ТЗ § 9.4 (без перевірки посилань). Спільне для content.js і wordcheck.js. */
+  function wordProblems(w) {
+    var bad = [];
+    var gaps = (String(w.display).match(/_/g) || []).length;
+    if (gaps !== 1) bad.push('у display має бути рівно один «_» (зараз ' + gaps + ')');
+    var opts = w.options, answer = w.answer;
+    if (opts.length < 2 || opts.length > 3) bad.push('options: потрібно 2–3 варіанти через «|»');
+    if (!answer) bad.push('немає answer');
+    else if (opts.indexOf(answer) < 0) bad.push('answer «' + answer + '» немає в options');
+    else if (gaps === 1) {
+      var filled = w.display.replace('_', answer === NOTHING ? '' : answer);
+      if (filled !== w.full) bad.push('display з підставленою answer («' + filled + '») ≠ full («' + w.full + '»)');
+    }
+    if (!w.paragraph) bad.push('немає paragraph');
+    if (!w.explanation) bad.push('немає explanation');
+    return bad;
+  }
+
+  /**
+   * Вбудований контент + власні рядки Таблиці вчителя (ТЗ § 8.1).
+   * Рядки-зразки (example = TRUE) і рядки з вбудованими id ігноруються.
+   */
   function build(bundled, sheet) {
     bundled = bundled || {};
     var errors = [], warnings = [];
-    function err(origin, msg) { errors.push({ where: originLabel(origin), msg: msg, src: origin.src }); }
-    function warn(origin, msg) { warnings.push({ where: originLabel(origin), msg: msg, src: origin.src }); }
+    function err(origin, msg) { errors.push({ where: originLabel(origin), msg: msg, src: origin.src, kind: origin.kind, row: origin.row }); }
+    function warn(origin, msg) { warnings.push({ where: originLabel(origin), msg: msg, src: origin.src, kind: origin.kind, row: origin.row }); }
 
     function normalize(raw, kind, origin) {
       var r = { __origin: origin };
@@ -205,23 +245,29 @@
       return r;
     }
 
-    var merged = {};
+    var reserved = {}, merged = {};
     KINDS.forEach(function (kind) {
       var map = {}, order = [];
-      function add(raw, origin) {
+      reserved[kind] = {};
+      (bundled[kind] || []).forEach(function (raw, i) {
+        var origin = { src: 'bundled', kind: kind, row: i + 1 };
+        var r = normalize(raw || {}, kind, origin);
+        if (!r.id || map[r.id]) { err(origin, 'немає id або id повторюється — пропущено'); return; }
+        reserved[kind][r.id] = 1;
+        map[r.id] = r; order.push(r.id);
+      });
+      if (sheet) (sheet[kind] || []).forEach(function (raw, i) {
+        var origin = { src: 'sheet', kind: kind, row: raw.__row || i + 2 };
+        if (parseBool(raw.example)) return; // зразок для вчителя
         var r = normalize(raw || {}, kind, origin);
         if (!r.id) { err(origin, 'немає id — рядок пропущено'); return; }
-        var prev = map[r.id];
-        if (prev && prev.__origin.src === origin.src) {
-          err(origin, 'id «' + r.id + '» повторюється (вже є: ' + originLabel(prev.__origin) + ') — рядок пропущено');
+        if (reserved[kind][r.id]) {
+          // Вбудований контент завжди береться з сайту (ТЗ § 7.2, § 8.1).
+          warn(origin, 'id «' + r.id + '» належить вбудованому контенту — рядок пропущено');
           return;
         }
-        if (!prev) order.push(r.id);
-        map[r.id] = r; // Таблиця перекриває вбудовану копію
-      }
-      (bundled[kind] || []).forEach(function (raw, i) { add(raw, { src: 'bundled', kind: kind, row: i + 1 }); });
-      if (sheet) (sheet[kind] || []).forEach(function (raw, i) {
-        add(raw, { src: 'sheet', kind: kind, row: raw.__row || i + 2 });
+        if (map[r.id]) { err(origin, 'id «' + r.id + '» повторюється (вже є: ' + originLabel(map[r.id].__origin) + ') — рядок пропущено'); return; }
+        map[r.id] = r; order.push(r.id);
       });
       merged[kind] = order.map(function (id) { return map[id]; });
     });
@@ -241,7 +287,7 @@
       var topic = {
         id: t.id, title: t.title, color: color, hex: PALETTE[color].hex, on: PALETTE[color].on,
         illustration: t.illustration || '', order: isFinite(order) ? order : 999,
-        paragraphs: t.paragraphs || '', where: originLabel(o)
+        paragraphs: t.paragraphs || '', own: o.src === 'sheet', row: o.row, where: originLabel(o)
       };
       topics.push(topic);
       topicsById[topic.id] = topic;
@@ -252,84 +298,90 @@
     var rules = [], rulesById = {};
     merged.rules.forEach(function (r) {
       var o = r.__origin, bad = [];
-      if (!topicsById[r.topic]) bad.push('topic «' + r.topic + '» немає в topics');
+      if (!topicsById[r.topic]) bad.push('topic «' + r.topic + '» немає серед тем');
       if (!r.title) bad.push('немає title');
       if (!r.text) bad.push('немає text');
       if (!r.paragraph) bad.push('немає paragraph');
       if (bad.length) { err(o, bad.join('; ') + ' — правило пропущено'); return; }
       var rule = {
         id: r.id, topic: r.topic, title: r.title, text: r.text, paragraph: r.paragraph,
-        examples: String(r.examples || '').split(';').map(function (s) { return s.trim(); }).filter(Boolean),
-        where: originLabel(o)
+        examples: splitList(r.examples, ';'), own: o.src === 'sheet', row: o.row, where: originLabel(o)
       };
       rules.push(rule);
       rulesById[rule.id] = rule;
     });
 
     // words
-    var words = [];
+    var words = [], wordsById = {};
     merged.words.forEach(function (w) {
-      var o = w.__origin, bad = [];
-      if (!topicsById[w.topic]) bad.push('topic «' + w.topic + '» немає в topics');
-      if (w.ruleId && !rulesById[w.ruleId]) bad.push('ruleId «' + w.ruleId + '» немає в rules');
-      var gaps = (String(w.display).match(/_/g) || []).length;
-      if (gaps !== 1) bad.push('у display має бути рівно один «_» (зараз ' + gaps + ')');
-      var opts = String(w.options || '').split('|').map(function (s) {
-        s = s.trim();
-        return (s === '-' || s === '–') ? NOTHING : s;
-      }).filter(function (s) { return s !== ''; });
-      var answer = (w.answer === '-' || w.answer === '–') ? NOTHING : w.answer;
-      if (opts.length < 2 || opts.length > 3) bad.push('options: потрібно 2–3 варіанти через «|»');
-      if (!answer) bad.push('немає answer');
-      else if (opts.indexOf(answer) < 0) bad.push('answer «' + answer + '» немає в options');
-      else if (gaps === 1 && w.display.replace('_', answer === NOTHING ? '' : answer) !== w.full) {
-        bad.push('display з підставленою answer («' + w.display.replace('_', answer === NOTHING ? '' : answer) +
-          '») ≠ full («' + w.full + '»)');
-      }
-      if (!w.paragraph) bad.push('немає paragraph');
-      if (!w.explanation) bad.push('немає explanation');
+      var o = w.__origin, own = o.src === 'sheet';
+      var word = {
+        id: w.id, topic: w.topic, display: w.display, options: parseOptions(w.options),
+        answer: (w.answer === '-' || w.answer === '–') ? NOTHING : w.answer, full: w.full,
+        ruleId: w.ruleId, paragraph: w.paragraph, isException: parseBool(w.isException),
+        explanation: w.explanation, own: own, row: o.row, where: originLabel(o),
+        autoCheck: own ? String(w.autoCheck || '').toLowerCase() : 'ok',
+        autoNote: own ? w.autoNote || '' : '',
+        verified: own ? parseBool(w.verified) : true,
+        verifiedAt: own ? w.verifiedAt || '' : ''
+      };
+      var bad = wordProblems(word);
+      if (!topicsById[w.topic]) bad.unshift('topic «' + w.topic + '» немає серед тем');
+      if (w.ruleId && !rulesById[w.ruleId]) bad.push('ruleId «' + w.ruleId + '» немає серед правил');
       if (bad.length) { err(o, bad.join('; ') + ' — слово пропущено'); return; }
-
       if (!w.ruleId) warn(o, 'немає ruleId');
       else if (rulesById[w.ruleId].topic !== w.topic) warn(o, 'ruleId «' + w.ruleId + '» з іншої теми');
-
-      var image = w.image || '', credit = w.imageCredit || '';
-      if (image) {
-        if (/^https:\/\/upload\.wikimedia\.org\//.test(image)) {
-          if (!credit) { warn(o, 'image з Wikimedia без imageCredit — картинку не показуємо'); image = ''; }
-        } else if (!EMOJI_RE.test(image)) {
-          warn(o, 'image має бути емодзі або https://upload.wikimedia.org/… — картинку не показуємо');
-          image = '';
-        }
-      }
-
-      words.push({
-        id: w.id, topic: w.topic, display: w.display, options: opts, answer: answer, full: w.full,
-        ruleId: w.ruleId, paragraph: w.paragraph, isException: parseBool(w.isException),
-        explanation: w.explanation, image: image, imageCredit: credit,
-        verified: parseBool(w.verified), verifiedBy: w.verifiedBy || '', where: originLabel(o)
-      });
+      // До контрольної допускаються вбудовані, автоматично перевірені або перевірені вчителем (ТЗ § 9.1).
+      word.admitted = !own || word.autoCheck === 'ok' || word.verified;
+      words.push(word);
+      wordsById[word.id] = word;
     });
 
     // статистика по темах
     var c = cfg();
     var stats = {};
-    topics.forEach(function (t) { stats[t.id] = { total: 0, verified: 0, exceptions: 0, verifiedExceptions: 0 }; });
+    topics.forEach(function (t) { stats[t.id] = { total: 0, admitted: 0, exceptions: 0, own: 0, threeOpt: 0 }; });
     words.forEach(function (w) {
       var s = stats[w.topic];
       s.total++;
+      if (w.own) s.own++;
       if (w.isException) s.exceptions++;
-      if (w.verified) { s.verified++; if (w.isException) s.verifiedExceptions++; }
+      if (w.admitted) s.admitted++;
+      if (w.options.length === 3) s.threeOpt++;
     });
 
-    // версія контенту — короткий хеш перевірених слів
-    var sig = words.filter(function (w) { return w.verified; })
+    // tests (контрольні вчителя, ТЗ § 9.1)
+    var tests = [];
+    merged.tests.forEach(function (q) {
+      var o = q.__origin, bad = [];
+      var tIds = splitList(q.topics, ';'), wIds = splitList(q.wordIds, ';');
+      var size = parseInt(q.size, 10);
+      if (!(size >= 1)) size = wIds.length || c.quizSize;
+      var missingT = tIds.filter(function (id) { return !topicsById[id]; });
+      var missingW = wIds.filter(function (id) { return !wordsById[id]; });
+      if (!tIds.length && !wIds.length) bad.push('немає тем і слів');
+      if (missingT.length) bad.push('немає тем: ' + missingT.join(', '));
+      if (missingW.length) bad.push('немає слів: ' + missingW.join(', '));
+      var pool = wIds.length ? wIds.map(function (id) { return wordsById[id]; }).filter(Boolean)
+        : words.filter(function (w) { return tIds.indexOf(w.topic) >= 0; });
+      var have = pool.filter(function (w) { return w.admitted; }).length;
+      var need = wIds.length ? wIds.length : size;
+      if (bad.length) err(o, bad.join('; '));
+      tests.push({
+        id: q.id, title: q.title || 'Контрольна', topics: tIds, wordIds: wIds, size: wIds.length ? wIds.length : size,
+        className: q.className || '', createdAt: q.createdAt || '', row: o.row, where: originLabel(o),
+        have: have, need: need, ready: !bad.length && have >= need && need > 0
+      });
+    });
+
+    // версія контенту — короткий хеш допущених слів
+    var sig = words.filter(function (w) { return w.admitted; })
       .map(function (w) { return w.id + ':' + w.full + ':' + w.answer + ':' + w.options.join('/'); })
       .sort().join('|');
     var version = ('000' + (hash53(sig) % 65536).toString(16)).slice(-4);
 
     return {
-      topics: topics, rules: rules, words: words, stats: stats,
+      topics: topics, rules: rules, words: words, tests: tests, stats: stats, reserved: reserved,
       errors: errors, warnings: warnings, version: version, quizSize: c.quizSize
     };
   }
@@ -364,7 +416,7 @@
 
   /* ---------- стан ---------- */
 
-  var EMPTY = { topics: [], rules: [], words: [], stats: {}, errors: [], warnings: [], version: '0000' };
+  var EMPTY = { topics: [], rules: [], words: [], tests: [], stats: {}, errors: [], warnings: [], version: '0000' };
   var state = {
     data: EMPTY,
     source: 'none',       // 'bundled' | 'cache' | 'sheet'
@@ -410,8 +462,9 @@
   }
 
   var refreshing = null;
-  function refresh() {
-    if (refreshing) return refreshing;
+  /** force — після запису в Таблицю: якщо завантаження вже йде, повторити після нього. */
+  function refresh(force) {
+    if (refreshing) return force ? refreshing.then(function () { return refresh(); }) : refreshing;
     var ws = workspace();
     if (!ws) {
       state.sheet = { status: 'off', message: 'клас не підключено — працюємо на вбудованій копії' };
@@ -436,12 +489,16 @@
     var settingsP = load('settings').then(parseSettings, function () { return null; });
     var p = Promise.all(KINDS.map(function (k) {
       return load(k).then(function (rows) { return toObjects(rows, k); })
-        .catch(function (e) { throw new Error('лист ' + k + ': ' + e.message); });
+        .catch(function (e) {
+          // Листа tests немає в просторах, створених за ТЗ 2.0 — це не помилка.
+          if (k === 'tests') return [];
+          throw new Error('лист ' + k + ': ' + e.message);
+        });
     })).then(function (lists) {
       return settingsP.then(function (settings) {
         var cur = workspace();
         if (!cur || cur.id !== id) return false; // простір змінився під час завантаження
-        var sheet = { topics: lists[0], rules: lists[1], words: lists[2] };
+        var sheet = { topics: lists[0], rules: lists[1], words: lists[2], tests: lists[3] };
         var data = build(P.bundled, sheet);
         if (!data.topics.length) throw new Error('немає жодної валідної теми');
         var now = Date.now(), formOk = !!formFromSettings(settings);
@@ -506,6 +563,8 @@
     init: init,
     refresh: refresh,
     build: build,
+    wordProblems: wordProblems,
+    parseOptions: parseOptions,
     parseCSV: parseCSV,
     toObjects: toObjects,
     FIELDS: FIELDS,
@@ -523,16 +582,21 @@
     rulesOf: function (topicId) {
       return state.data.rules.filter(function (r) { return r.topic === topicId; });
     },
+    /** opts.admittedOnly — лише слова, допущені до контрольної (ТЗ § 4, § 9.1). */
     wordsOf: function (topicId, opts) {
-      var verifiedOnly = opts && opts.verifiedOnly;
+      var only = opts && opts.admittedOnly;
       return state.data.words.filter(function (w) {
-        return w.topic === topicId && (!verifiedOnly || w.verified);
+        return w.topic === topicId && (!only || w.admitted);
       });
     },
-    /** Чи можна запустити контрольну: потрібно ≥ quizSize перевірених слів. */
+    tests: function () { return state.data.tests || []; },
+    test: function (id) {
+      return (state.data.tests || []).filter(function (q) { return q.id === id; })[0] || null;
+    },
+    /** Чи можна запустити контрольну за темою: потрібно ≥ quizSize допущених слів. */
     canQuiz: function (topicId) {
       var c = cfg();
-      var pool = this.wordsOf(topicId, { verifiedOnly: !c.allowUnverifiedInGraded });
+      var pool = this.wordsOf(topicId, { admittedOnly: !c.allowUnverifiedInGraded });
       return { ok: pool.length >= c.quizSize, have: pool.length, need: c.quizSize };
     },
     version: function () { return state.data.version; }
