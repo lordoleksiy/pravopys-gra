@@ -5,8 +5,8 @@
  * Вхід: Google Identity Services, модель токена, єдиний scope drive.file.
  * Токен живе лише в пам'яті сторінки. Ключів і секретів немає.
  *
- * ensure() — одна ідемпотентна процедура для «Створити робочий простір»,
- * «Продовжити» після збою і «Перевірити простір»: кожен крок спершу шукає
+ * ensure() — одна ідемпотентна процедура для «Підключити Google Диск»,
+ * «Продовжити» після збою і «Перевірити все»: кожен крок спершу шукає
  * ресурс (appProperties, потім точна назва серед файлів застосунку)
  * і створює лише відсутній (ТЗ § 7.6).
  */
@@ -28,13 +28,16 @@
     results: 'Правопис-гра — результати'
   };
   // Поля Форми результатів (ТЗ § 9.3): ключ → назва питання.
+  // Поля зі старих Форм (room, team) лишаються у Формі, але гра їх не заповнює.
   var FIELDS = [
-    ['name', 'Імʼя'], ['className', 'Клас'], ['topic', 'Тема'], ['mode', 'Режим'], ['room', 'Код кімнати'],
-    ['team', 'Команда'], ['score', 'Бали'], ['total', 'З якої кількості'], ['mistakes', 'Помилки'],
-    ['check', 'Код перевірки'], ['version', 'Версія контенту']
+    ['name', 'Імʼя'], ['className', 'Клас'], ['topic', 'Тема'], ['quiz', 'Контрольна'], ['mode', 'Режим'],
+    ['attempt', 'Спроба'], ['score', 'Оцінка'], ['correct', 'Правильних'], ['total', 'Усього слів'],
+    ['mistakes', 'Помилки'], ['check', 'Код перевірки'], ['version', 'Версія контенту'],
+    ['room', 'Код кімнати'], ['team', 'Команда']
   ];
+  var LEGACY_FIELDS = { room: 1, team: 1 };
   var FIELD_DESC = 'Поле гри: ';           // опис питання = «Поле гри: name» — так поле знаходиться, навіть якщо назву змінили
-  var SHEET_TABS = ['topics', 'rules', 'words', 'Інструкція', 'settings'];
+  var SHEET_TABS = ['topics', 'rules', 'words', 'tests', 'Інструкція', 'settings'];
 
   /* ---------- вхід ---------- */
 
@@ -237,7 +240,7 @@
     return api('GET', DRIVE + '/about?fields=' + q('user(displayName,emailAddress)')).then(function (r) { return r.user || {}; });
   }
 
-  /* ---------- Таблиця контенту ---------- */
+  /* ---------- Таблиця вчителя (ТЗ § 7.2, § 9.1) ---------- */
 
   function cellValue(v) {
     if (v === true) return 'TRUE';
@@ -245,29 +248,45 @@
     return v == null ? '' : String(v);
   }
 
-  function rowsOf(kind) {
+  // Рядки-зразки (example = TRUE): показують формат, гра їх ігнорує. Вбудований контент не копіюється.
+  var EXAMPLES = {
+    topics: [{ id: 't-zrazok', title: 'Велика буква', color: 'violet', illustration: '', order: '10', paragraphs: '§ 49', example: true }],
+    rules: [{ id: 'r-zrazok', topic: 't-zrazok', title: 'Імена з великої', text: 'Імена людей пишемо з великої букви.',
+      examples: 'Оксана; Тарас', paragraph: '§ 49', example: true }],
+    words: [{ id: 'w-zrazok', topic: 'apostrophe', display: 'сім_я', options: 'ʼ | — | ь', answer: 'ʼ', full: 'сімʼя',
+      ruleId: 'apostrophe-labial', paragraph: '§ 7', isException: false,
+      explanation: 'Після губного м перед я пишемо апостроф.', autoCheck: '', autoNote: '', verified: false, verifiedAt: '', example: true }],
+    tests: [{ id: 'q-zrazok', title: 'Апостроф (зразок)', topics: 'apostrophe', wordIds: '', size: '12', className: '5-А',
+      createdAt: '', example: true }]
+  };
+
+  function sheetRows(kind) {
     var fields = P.content.FIELDS[kind];
-    var src = (P.bundled && P.bundled[kind]) || [];
-    return [fields.slice()].concat(src.map(function (o) {
+    return [fields.slice()].concat(EXAMPLES[kind].map(function (o) {
       return fields.map(function (f) { return cellValue(o[f]); });
     }));
   }
 
   function instructionRows() {
     return [
-      ['Як додати слова або нову тему (без файлів і коду)'],
+      ['Ваші власні слова, теми й контрольні для «Правопис-гри»'],
       [''],
-      ['1. Скопіюйте промпт для ШІ (docs/AI_PROMPT.md на сайті гри) і вставте його в будь-який чат ШІ разом із текстом потрібного § з PDF «Українського правопису» 2019.'],
-      ['2. ШІ поверне рядки для листів topics / rules / words. Вставте їх у кінець відповідних листів. Окремі слова можна додавати вручну за зразком наявних рядків.'],
-      ['3. Кабінет вчителя → вкладка «Контент»: там видно помилки з номером рядка й неперевірені слова. Зміни зʼявляються в учнів одразу, без оновлення сайту.'],
-      ['4. Звірте слова з PDF правопису й словниками → поставте verified = TRUE і заповніть verifiedBy. Неперевірені слова є лише в тренуванні.'],
+      ['Вбудовані теми й слова живуть на сайті й оновлюються самі — тут їх немає. Відкривати цю Таблицю не обовʼязково: слова й контрольні додаються в кабінеті вчителя.'],
+      [''],
+      ['Кілька слів: кабінет → «Слова» → «Додати слово». Автоперевірка запуститься сама.'],
+      ['Контрольна: кабінет → «Контрольні» → «Нова контрольна».'],
+      ['Багато слів або нова тема:'],
+      ['1. Скопіюйте промпт для ШІ (docs/AI_PROMPT.md на сайті гри) і вставте його в чат ШІ разом із текстом потрібного § з PDF «Українського правопису» 2019.'],
+      ['2. ШІ поверне рядки для листів topics / rules / words. Вставте їх у кінець відповідних листів.'],
+      ['3. Кабінет → «Слова» → «Перевірити всі»: помилки з номером рядка, автоперевірка, список для ручної перевірки.'],
       [''],
       ['Правила'],
+      ['• Рядки з example = TRUE — зразки, гра їх ігнорує.'],
       ['• Апостроф — лише ʼ (U+02BC). Символи \' і ’ сайт замінить сам, але покаже попередження.'],
       ['• У display рівно один «_»; варіанти в options — через «|»; «—» означає «нічого не писати».'],
       ['• color теми — одна з назв: blue, green, orange, violet, red, teal.'],
-      ['• Для контрольної в темі потрібно щонайменше 12 перевірених слів.'],
-      ['• Рядок заголовків і лист settings не змінюйте: settings заповнює кабінет («Перевірити простір» відновить його).']
+      ['• До контрольної потрапляють лише слова з autoCheck = ok або verified = TRUE.'],
+      ['• Рядок заголовків і лист settings не змінюйте: settings заповнює кабінет («Перевірити все» відновить його).']
     ];
   }
 
@@ -284,79 +303,262 @@
     return { condition: { type: 'ONE_OF_RANGE', values: [{ userEnteredValue: ref }] }, showCustomUi: true, strict: false };
   }
 
-  /** Заповнює Таблицю з data/bundled.js: аркуші, текстовий формат, дані, списки, захист. Повторний виклик безпечний. */
-  function fillContent(id) {
-    return api('GET', SHEETS + '/' + id + '?fields=' + q('sheets(properties(sheetId,title,index),protectedRanges(protectedRangeId))'))
-      .then(function (ss) {
-        var have = {};
-        (ss.sheets || []).forEach(function (s) { have[s.properties.title] = s; });
-        var add = SHEET_TABS.filter(function (t) { return !have[t]; }).map(function (t) {
-          return { addSheet: { properties: { title: t, hidden: t === 'settings' } } };
-        });
-        // Порожній «Аркуш1» нової Таблиці прибираємо, якщо він не з наших.
-        var extra = (ss.sheets || []).filter(function (s) { return SHEET_TABS.indexOf(s.properties.title) < 0; });
-        if (!add.length) return { ss: ss, extra: extra };
-        return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: add }).then(function () {
-          return api('GET', SHEETS + '/' + id + '?fields=' + q('sheets(properties(sheetId,title,index),protectedRanges(protectedRangeId))'))
-            .then(function (s2) { return { ss: s2, extra: extra }; });
-        });
-      })
-      .then(function (o) {
+  var DATA_TABS = ['topics', 'rules', 'words', 'tests'];
+
+  function sheetsMeta(id) {
+    return api('GET', SHEETS + '/' + id + '?fields=' + q('sheets(properties(sheetId,title,index),protectedRanges(protectedRangeId))'));
+  }
+
+  /** Додає відсутні листи (наприклад tests у Таблиці за ТЗ 2.0). Повертає { gid, prot, extra, added }. */
+  function ensureTabs(id) {
+    return sheetsMeta(id).then(function (ss) {
+      var have = {};
+      (ss.sheets || []).forEach(function (s) { have[s.properties.title] = s; });
+      var add = SHEET_TABS.filter(function (t) { return !have[t]; });
+      var extra = (ss.sheets || []).filter(function (s) { return SHEET_TABS.indexOf(s.properties.title) < 0; });
+      var p = add.length ? api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: add.map(function (t) {
+        return { addSheet: { properties: { title: t, hidden: t === 'settings' } } };
+      }) }).then(function () { return sheetsMeta(id); }) : Promise.resolve(ss);
+      return p.then(function (s2) {
         var gid = {}, prot = 0;
-        (o.ss.sheets || []).forEach(function (s) {
+        (s2.sheets || []).forEach(function (s) {
           gid[s.properties.title] = s.properties.sheetId;
           prot += (s.protectedRanges || []).length;
         });
-        var reqs = [];
-        SHEET_TABS.forEach(function (t) {
-          reqs.push({ repeatCell: { range: { sheetId: gid[t] }, cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' } } },
-            fields: 'userEnteredFormat.numberFormat' } });
-        });
-        ['topics', 'rules', 'words', 'settings'].forEach(function (t) {
-          reqs.push({ repeatCell: { range: { sheetId: gid[t], startRowIndex: 0, endRowIndex: 1 },
-            cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: 'userEnteredFormat.textFormat.bold' } });
-          reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], gridProperties: { frozenRowCount: 1 } },
-            fields: 'gridProperties.frozenRowCount' } });
-        });
-        reqs.push({ updateSheetProperties: { properties: { sheetId: gid.settings, hidden: true }, fields: 'hidden' } });
-        // Випадаючі списки (ТЗ § 7.2): topic, ruleId, color, TRUE/FALSE. Нестрогі — лише підказка.
-        var W = P.content.FIELDS.words, R = P.content.FIELDS.rules, T = P.content.FIELDS.topics;
-        reqs.push({ setDataValidation: { range: gridCol(gid.topics, T.indexOf('color')),
-          rule: listRule(Object.keys(P.content.PALETTE)) } });
-        reqs.push({ setDataValidation: { range: gridCol(gid.rules, R.indexOf('topic')), rule: rangeRule('=topics!$A$2:$A') } });
-        reqs.push({ setDataValidation: { range: gridCol(gid.words, W.indexOf('topic')), rule: rangeRule('=topics!$A$2:$A') } });
-        reqs.push({ setDataValidation: { range: gridCol(gid.words, W.indexOf('ruleId')), rule: rangeRule('=rules!$A$2:$A') } });
-        ['isException', 'verified'].forEach(function (f) {
-          reqs.push({ setDataValidation: { range: gridCol(gid.words, W.indexOf(f)), rule: listRule(['TRUE', 'FALSE']) } });
-        });
-        if (!prot) {
-          ['topics', 'rules', 'words'].forEach(function (t) {
-            reqs.push({ addProtectedRange: { protectedRange: { range: { sheetId: gid[t], startRowIndex: 0, endRowIndex: 1 },
-              description: 'Заголовки — не змінюйте, інакше гра не прочитає лист', warningOnly: true } } });
-          });
-          reqs.push({ addProtectedRange: { protectedRange: { range: { sheetId: gid.settings },
-            description: 'Заповнює кабінет вчителя', warningOnly: true } } });
-        }
-        o.extra.forEach(function (s) { reqs.push({ deleteSheet: { sheetId: s.properties.sheetId } }); });
-        SHEET_TABS.forEach(function (t, i) {
-          reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], index: i }, fields: 'index' } });
-        });
-        return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: reqs });
-      })
-      .then(function () {
-        return api('POST', SHEETS + '/' + id + '/values:batchClear', { ranges: ['topics', 'rules', 'words', "'Інструкція'"] });
-      })
-      .then(function () {
-        return api('POST', SHEETS + '/' + id + '/values:batchUpdate', {
-          valueInputOption: 'RAW',
-          data: [
-            { range: 'topics!A1', values: rowsOf('topics') },
-            { range: 'rules!A1', values: rowsOf('rules') },
-            { range: 'words!A1', values: rowsOf('words') },
-            { range: "'Інструкція'!A1", values: instructionRows() }
-          ]
-        });
+        return { gid: gid, prot: prot, extra: extra, added: add };
       });
+    });
+  }
+
+  /** Нова Таблиця: листи, текстовий формат, заголовки й зразки, списки, захист. Повторний виклик безпечний. */
+  function fillContent(id) {
+    return ensureTabs(id).then(function (o) {
+      var gid = o.gid, reqs = [];
+      SHEET_TABS.forEach(function (t) {
+        reqs.push({ repeatCell: { range: { sheetId: gid[t] }, cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' } } },
+          fields: 'userEnteredFormat.numberFormat' } });
+      });
+      DATA_TABS.concat(['settings']).forEach(function (t) {
+        reqs.push({ repeatCell: { range: { sheetId: gid[t], startRowIndex: 0, endRowIndex: 1 },
+          cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: 'userEnteredFormat.textFormat.bold' } });
+        reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], gridProperties: { frozenRowCount: 1 } },
+          fields: 'gridProperties.frozenRowCount' } });
+      });
+      reqs.push({ updateSheetProperties: { properties: { sheetId: gid.settings, hidden: true }, fields: 'hidden' } });
+      // Випадаючі списки (ТЗ § 9.1): topic (вбудовані + власні), color, TRUE/FALSE. Нестрогі — лише підказка.
+      var F = P.content.FIELDS;
+      var builtinTopics = ((P.bundled && P.bundled.topics) || []).map(function (t) { return t.id; });
+      reqs.push({ setDataValidation: { range: gridCol(gid.topics, F.topics.indexOf('color')), rule: listRule(Object.keys(P.content.PALETTE)) } });
+      reqs.push({ setDataValidation: { range: gridCol(gid.rules, F.rules.indexOf('topic')), rule: listRule(builtinTopics.concat(['(власна тема — id з листа topics)'])) } });
+      reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf('topic')), rule: listRule(builtinTopics.concat(['(власна тема — id з листа topics)'])) } });
+      reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf('autoCheck')), rule: listRule(['ok', 'manual']) } });
+      ['isException', 'verified', 'example'].forEach(function (f) {
+        reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf(f)), rule: listRule(['TRUE', 'FALSE']) } });
+      });
+      ['topics', 'rules', 'tests'].forEach(function (t) {
+        reqs.push({ setDataValidation: { range: gridCol(gid[t], F[t].indexOf('example')), rule: listRule(['TRUE', 'FALSE']) } });
+      });
+      if (!o.prot) {
+        DATA_TABS.forEach(function (t) {
+          reqs.push({ addProtectedRange: { protectedRange: { range: { sheetId: gid[t], startRowIndex: 0, endRowIndex: 1 },
+            description: 'Заголовки — не змінюйте, інакше гра не прочитає лист', warningOnly: true } } });
+        });
+        reqs.push({ addProtectedRange: { protectedRange: { range: { sheetId: gid.settings },
+          description: 'Заповнює кабінет вчителя', warningOnly: true } } });
+      }
+      // Порожній «Аркуш1» нової Таблиці прибираємо.
+      o.extra.forEach(function (s) { reqs.push({ deleteSheet: { sheetId: s.properties.sheetId } }); });
+      SHEET_TABS.forEach(function (t, i) {
+        reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], index: i }, fields: 'index' } });
+      });
+      return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: reqs });
+    }).then(function () {
+      return api('POST', SHEETS + '/' + id + '/values:batchClear', { ranges: DATA_TABS.concat(["'Інструкція'"]) });
+    }).then(function () {
+      return api('POST', SHEETS + '/' + id + '/values:batchUpdate', {
+        valueInputOption: 'RAW',
+        data: DATA_TABS.map(function (t) { return { range: t + '!A1', values: sheetRows(t) }; })
+          .concat([{ range: "'Інструкція'!A1", values: instructionRows() }])
+      });
+    });
+  }
+
+  /** Таблиця за ТЗ 2.0: додати лист tests із заголовками, не чіпаючи даних вчителя. */
+  function upgradeContent(id) {
+    return ensureTabs(id).then(function (o) {
+      var notes = [];
+      if (o.added.indexOf('settings') >= 0) notes.push('лист settings відновлено');
+      if (o.added.indexOf('tests') < 0) return notes;
+      return api('POST', SHEETS + '/' + id + '/values:batchUpdate', {
+        valueInputOption: 'RAW', data: [{ range: 'tests!A1', values: sheetRows('tests') }]
+      }).then(function () {
+        return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: [
+          { repeatCell: { range: { sheetId: o.gid.tests }, cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' } } },
+            fields: 'userEnteredFormat.numberFormat' } },
+          { repeatCell: { range: { sheetId: o.gid.tests, startRowIndex: 0, endRowIndex: 1 },
+            cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: 'userEnteredFormat.textFormat.bold' } },
+          { updateSheetProperties: { properties: { sheetId: o.gid.tests, gridProperties: { frozenRowCount: 1 } },
+            fields: 'gridProperties.frozenRowCount' } }
+        ] });
+      }).then(function () { notes.push('додано лист контрольних'); return notes; });
+    });
+  }
+
+  /* ---------- запис у Таблицю з кабінету (ТЗ § 5.8) ---------- */
+
+  function colName(i) {
+    var s = '';
+    i++;
+    while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+    return s;
+  }
+
+  /** Читає лист: { header: [...], rows: [[...]] } (rows без заголовка, rows[i] — рядок i + 2). */
+  function readTab(id, tab) {
+    return api('GET', SHEETS + '/' + id + '/values/' + q(tab + '!A1:AZ5000')).then(function (r) {
+      var v = r.values || [];
+      return { header: (v[0] || []).map(function (h) { return String(h).trim(); }), rows: v.slice(1) };
+    });
+  }
+
+  /** Заголовок листа з усіма потрібними стовпцями (відсутні дописуються в кінець). */
+  function ensureHeader(id, tab, data) {
+    var fields = P.content.FIELDS[tab], header = data.header.slice();
+    var lower = header.map(function (h) { return h.toLowerCase(); });
+    var missing = fields.filter(function (f) { return lower.indexOf(f.toLowerCase()) < 0; });
+    if (!missing.length) return Promise.resolve(header);
+    header = header.concat(missing);
+    return api('PUT', SHEETS + '/' + id + '/values/' + q(tab + '!A1') + '?valueInputOption=RAW',
+      { range: tab + '!A1', majorDimension: 'ROWS', values: [header] }).then(function () { return header; });
+  }
+
+  function rowFor(header, obj, prev) {
+    return header.map(function (h, i) {
+      var key = null;
+      Object.keys(obj).forEach(function (k) { if (k.toLowerCase() === h.toLowerCase()) key = k; });
+      return key ? cellValue(obj[key]) : (prev && prev[i] != null ? prev[i] : '');
+    });
+  }
+
+  /** Додає рядок у кінець листа. Повертає номер рядка. */
+  function appendRow(id, tab, obj) {
+    return readTab(id, tab).then(function (data) {
+      return ensureHeader(id, tab, data).then(function (header) {
+        var rowNum = data.rows.length + 2;
+        return api('PUT', SHEETS + '/' + id + '/values/' + q(tab + '!A' + rowNum) + '?valueInputOption=RAW',
+          { range: tab + '!A' + rowNum, majorDimension: 'ROWS', values: [rowFor(header, obj)] })
+          .then(function () { return rowNum; });
+      });
+    });
+  }
+
+  /**
+   * Оновлює рядок із цим id (номер рядка — лише підказка: вчитель міг вставити рядки).
+   * Змінює лише передані поля.
+   */
+  function updateById(id, tab, recId, patch) {
+    return readTab(id, tab).then(function (data) {
+      var idCol = data.header.map(function (h) { return h.toLowerCase(); }).indexOf('id');
+      var idx = -1;
+      data.rows.forEach(function (r, i) { if (idx < 0 && String(r[idCol] || '').trim() === recId) idx = i; });
+      if (idx < 0) throw new Error('Рядок «' + recId + '» не знайдено в листі ' + tab + '. Оновіть сторінку.');
+      return ensureHeader(id, tab, data).then(function (header) {
+        var rowNum = idx + 2;
+        return api('PUT', SHEETS + '/' + id + '/values/' + q(tab + '!A' + rowNum + ':' + colName(header.length - 1) + rowNum) + '?valueInputOption=RAW',
+          { range: tab + '!A' + rowNum + ':' + colName(header.length - 1) + rowNum, majorDimension: 'ROWS',
+            values: [rowFor(header, patch, data.rows[idx])] })
+          .then(function () { return rowNum; });
+      });
+    });
+  }
+
+  /** Кілька оновлень одного листа одним читанням: patches = { id: patch }. */
+  function updateMany(id, tab, patches) {
+    return readTab(id, tab).then(function (data) {
+      return ensureHeader(id, tab, data).then(function (header) {
+        var idCol = header.map(function (h) { return h.toLowerCase(); }).indexOf('id');
+        var updates = [];
+        data.rows.forEach(function (r, i) {
+          var p = patches[String(r[idCol] || '').trim()];
+          if (!p) return;
+          var range = tab + '!A' + (i + 2) + ':' + colName(header.length - 1) + (i + 2);
+          updates.push({ range: range, majorDimension: 'ROWS', values: [rowFor(header, p, r)] });
+        });
+        if (!updates.length) return 0;
+        return api('POST', SHEETS + '/' + id + '/values:batchUpdate', { valueInputOption: 'RAW', data: updates })
+          .then(function () { return updates.length; });
+      });
+    });
+  }
+
+  /* ---------- прибирання копії вбудованого контенту (простори за ТЗ 2.0, § 7.2) ---------- */
+
+  var COMPARE = {
+    topics: ['title', 'color', 'illustration', 'order', 'paragraphs'],
+    rules: ['topic', 'title', 'text', 'examples', 'paragraph'],
+    // options не порівнюємо: у ТЗ 2.1 вбудовані слова отримали третій варіант, тож стара копія відрізняється саме тут.
+    words: ['topic', 'display', 'answer', 'full', 'ruleId', 'paragraph', 'isException', 'explanation']
+  };
+
+  function normCell(f, v) {
+    var s = cellValue(v).trim().replace(/['’]/g, 'ʼ');
+    if (f === 'options') return P.content.parseOptions(s).join('|');
+    if (f === 'answer' && (s === '-' || s === '–')) return '—';
+    if (f === 'isException') return P.util.parseBool(s) ? 'TRUE' : 'FALSE';
+    if (f === 'examples') return s.split(';').map(function (x) { return x.trim(); }).filter(Boolean).join(';');
+    if (f === 'order') { var n = parseFloat(s); return isFinite(n) ? String(n) : s; }
+    return s;
+  }
+
+  /**
+   * Видаляє рядки з id вбудованого контенту, якщо вчитель їх не змінював;
+   * змінені отримують новий id і стають власними словами (слова — на автоперевірку).
+   * Повертає { removed, kept }.
+   */
+  function cleanupBundled(id) {
+    var res = { removed: 0, kept: 0 };
+    return sheetsMeta(id).then(function (ss) {
+      var gid = {};
+      (ss.sheets || []).forEach(function (s) { gid[s.properties.title] = s.properties.sheetId; });
+      // Слова першими: якщо видалити правило раніше, змінене слово може лишитися без правила.
+      return ['words', 'rules', 'topics'].reduce(function (chain, kind) {
+        return chain.then(function () {
+          if (gid[kind] == null) return null;
+          var builtin = {};
+          ((P.bundled && P.bundled[kind]) || []).forEach(function (o) { builtin[o.id] = o; });
+          return readTab(id, kind).then(function (data) {
+            var lower = data.header.map(function (h) { return h.toLowerCase(); });
+            var col = function (f) { return lower.indexOf(f.toLowerCase()); };
+            var del = [], patches = {};
+            data.rows.forEach(function (r, i) {
+              var rid = String(r[col('id')] || '').trim(), b = builtin[rid];
+              if (!b) return;
+              var same = COMPARE[kind].every(function (f) {
+                return col(f) < 0 || normCell(f, r[col(f)]) === normCell(f, b[f]);
+              });
+              if (same) del.push(i + 1); // 0-based індекс рядка в листі (заголовок — 0)
+              else {
+                var p = { id: P.util.newId(kind) };
+                if (kind === 'words') { p.autoCheck = ''; p.autoNote = ''; p.verified = 'FALSE'; }
+                patches[rid] = p;
+              }
+            });
+            var keep = Object.keys(patches).length;
+            res.kept += keep;
+            res.removed += del.length;
+            var p = keep ? updateMany(id, kind, patches) : Promise.resolve();
+            return p.then(function () {
+              if (!del.length) return null;
+              // Знизу вгору, щоб індекси не зсувались.
+              del.sort(function (a, b) { return b - a; });
+              return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: del.map(function (ix) {
+                return { deleteDimension: { range: { sheetId: gid[kind], dimension: 'ROWS', startIndex: ix, endIndex: ix + 1 } } };
+              }) });
+            });
+          });
+        });
+      }, Promise.resolve());
+    }).then(function () { return res; });
   }
 
   /* ---------- Форма результатів ---------- */
@@ -390,7 +592,7 @@
   /** Поля, збір email вимкнено, опубліковано, доступ «будь-хто з посиланням може відповідати». */
   function configureForm(form) {
     var map = questionMap(form);
-    var missing = FIELDS.filter(function (f) { return !map[f[0]]; });
+    var missing = FIELDS.filter(function (f) { return !map[f[0]] && !LEGACY_FIELDS[f[0]]; });
     var reqs = [];
     if (!form.settings || form.settings.emailCollectionType !== 'DO_NOT_COLLECT') {
       reqs.push({ updateSettings: { settings: { emailCollectionType: 'DO_NOT_COLLECT' }, updateMask: 'emailCollectionType' } });
@@ -457,7 +659,7 @@
 
   var STEPS = [
     ['folder', 'Папка «Правопис-гра»'],
-    ['content', 'Таблиця контенту'],
+    ['content', 'Таблиця для ваших слів і контрольних'],
     ['form', 'Форма результатів'],
     ['access', 'Доступ за посиланням і налаштування'],
     ['test', 'Тестовий запис']
@@ -496,7 +698,7 @@
         var created = false;
         var p = ws.contentId ? Promise.resolve() : untagged(NAMES.content, MIME.sheet).then(function (u) {
           if (u.length) { ws.contentId = u[0].id; return tag(ws.contentId, 'content', ws.folderId); }
-          if (opts.create === false) throw new Error('Таблицю контенту не знайдено. Створіть робочий простір.');
+          if (opts.create === false) throw new Error('Таблицю не знайдено. Натисніть «Підключити Google Диск».');
           return api('POST', SHEETS, {
             properties: { title: NAMES.content, locale: 'uk_UA' },
             sheets: SHEET_TABS.map(function (t) { return { properties: { title: t, hidden: t === 'settings' } }; })
@@ -508,18 +710,12 @@
         });
         return p.then(function () {
           if (ws.filled) {
-            // Існуюча Таблиця: дані вчителя не чіпаємо, лише повертаємо лист settings, якщо його видалили.
-            return api('GET', SHEETS + '/' + ws.contentId + '?fields=' + q('sheets(properties(title))')).then(function (ss) {
-              var has = (ss.sheets || []).some(function (s) { return s.properties.title === 'settings'; });
-              if (has) return 'є';
-              return api('POST', SHEETS + '/' + ws.contentId + ':batchUpdate', { requests: [
-                { addSheet: { properties: { title: 'settings', hidden: true } } }
-              ] }).then(function () { return 'лист settings відновлено'; });
-            });
+            // Існуюча Таблиця: дані вчителя не чіпаємо, лише додаємо відсутні листи (tests, settings).
+            return upgradeContent(ws.contentId).then(function (notes) { return notes.length ? notes.join(', ') : 'є'; });
           }
           return fillContent(ws.contentId)
             .then(function () { return tag(ws.contentId, 'content', ws.folderId, { filled: '1' }); })
-            .then(function () { ws.filled = true; return created ? 'створено й заповнено з вбудованої копії' : 'заповнено'; });
+            .then(function () { ws.filled = true; return created ? 'створено (порожні листи для ваших слів і контрольних)' : 'підготовлено'; });
         });
       }))
       .then(step('form', function () {
@@ -582,8 +778,8 @@
     var fcfg = P.content.formFromSettings(ws.settings);
     if (!fcfg) return Promise.reject(new Error('Лист settings не містить адреси Форми.'));
     var marker = 'Тест кабінету ' + Math.random().toString(36).slice(2, 7);
-    var payload = { name: marker, className: '', topic: 'test', mode: 'test', room: '', team: '',
-      score: '12', total: '12', mistakes: '', check: '', version: P.content.version() };
+    var payload = { name: marker, className: '', topic: 'ping', quiz: '', mode: 'ping', attempt: '1',
+      score: '12', correct: '12', total: '12', mistakes: '', check: '', version: P.content.version() };
     return P.outbox.sendNow(payload, fcfg).then(function () {
       var tries = 0;
       function poll() {
@@ -626,6 +822,10 @@
     find: find,
     ensure: ensure,
     readSettings: readSettings,
+    appendRow: appendRow,
+    updateById: updateById,
+    updateMany: updateMany,
+    cleanupBundled: cleanupBundled,
     responses: responses,
     sheetUrl: function (id) { return 'https://docs.google.com/spreadsheets/d/' + id + '/edit'; },
     formEditUrl: function (id) { return 'https://docs.google.com/forms/d/' + id + '/edit'; },

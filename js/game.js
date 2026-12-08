@@ -1,7 +1,9 @@
 /*
  * game.js — режими гри (режим = параметр) і екран результату.
- * Етап 1: training (10 слів, зірки) і quiz (12 слів, оцінка 1–12).
- * Режими кімнати/команд (етап 4) додаються сюди ж як нові значення mode.
+ *   training — тренування без оцінки (10 слів, зірки; «слабкі слова» частіше)
+ *   quiz     — контрольна за темою (12 слів, оцінка 1–12) або контрольна вчителя (#/test/:id)
+ *   fix      — «Виправити помилки»: лише слова з помилками, без оцінки
+ * Урок на проекторі (етап 4) додається сюди ж як нове значення mode.
  */
 (function (P) {
   'use strict';
@@ -9,11 +11,13 @@
   var esc = P.util.esc;
   var NOTHING = P.util.NOTHING;
   var MODES = {
-    training: { title: 'Тренування', graded: false },
-    quiz: { title: 'Контрольна', graded: true }
+    training: { title: 'Тренування — без оцінки', graded: false },
+    quiz: { title: 'Контрольна — оцінка вчителю', graded: true },
+    fix: { title: 'Виправлення помилок', graded: false }
   };
 
   var G = null; // поточна гра
+  var fixIds = null; // слова для «Виправити помилки» з щойно завершеної гри
 
   /* ---------- вибірка слів ---------- */
 
@@ -27,97 +31,189 @@
     return a;
   }
 
-  /** Випадкова вибірка n слів, де щонайменше share (30 %) — винятки (якщо їх вистачає). */
-  function sample(pool, n, share, rng) {
+  /** Слова з 3 варіантами — наперед (стабільно), щоб оцінка була точнішою (ТЗ § 4, § 6). */
+  function threeFirst(list) {
+    return list.filter(function (w) { return w.options.length === 3; })
+      .concat(list.filter(function (w) { return w.options.length !== 3; }));
+  }
+
+  /**
+   * Випадкова вибірка n слів, де щонайменше share (30 %) — винятки (якщо їх вистачає).
+   * opts.preferThree — перевага словам з 3 варіантами; opts.first — слова, що мають потрапити першими
+   * («слабкі слова» в тренуванні).
+   */
+  function sample(pool, n, share, rng, opts) {
+    opts = opts || {};
     n = Math.min(n, pool.length);
-    var ex = shuffle(pool.filter(function (w) { return w.isException; }), rng);
+    var forced = (opts.first || []).slice(0, Math.ceil(n / 2));
+    var forcedIds = {};
+    forced.forEach(function (w) { forcedIds[w.id] = 1; });
+    pool = pool.filter(function (w) { return !forcedIds[w.id]; });
+    var pick = opts.preferThree ? threeFirst : function (x) { return x; };
+    var ex = pick(shuffle(pool.filter(function (w) { return w.isException; }), rng));
     var reg = pool.filter(function (w) { return !w.isException; });
-    var needEx = Math.min(ex.length, Math.ceil(n * share));
-    var chosen = ex.slice(0, needEx);
-    var rest = shuffle(ex.slice(needEx).concat(reg), rng);
+    var haveEx = forced.filter(function (w) { return w.isException; }).length;
+    var needEx = Math.max(0, Math.min(ex.length, Math.ceil(n * share) - haveEx, n - forced.length));
+    var chosen = forced.concat(ex.slice(0, needEx));
+    var rest = pick(shuffle(ex.slice(needEx).concat(reg), rng));
     chosen = chosen.concat(rest.slice(0, n - chosen.length));
     return shuffle(chosen, rng);
   }
 
   /* ---------- екрани гри ---------- */
 
-  function bar(t, right) {
-    return '<header class="bar play-bar"><a class="back" href="#/topic/' + encodeURIComponent(t.id) +
-      '" aria-label="Вийти до теми">←</a><span class="bar-title">' + esc(t.title) + '</span>' +
+  function bar(ctx, right) {
+    return '<header class="bar play-bar"><a class="back" href="' + ctx.back +
+      '" aria-label="Вийти">←</a><span class="bar-title">' + esc(ctx.title) + '</span>' +
       (right ? '<span class="play-count">' + right + '</span>' : '') + '</header>';
   }
 
+  function topicCtx(t, mode) {
+    return { topic: t, title: t.title, mode: mode, back: '#/topic/' + encodeURIComponent(t.id),
+      topicIds: [t.id], quizId: '', key: 'topic:' + t.id };
+  }
+
+  function stub(ctx, setScreen, html) {
+    setScreen('stub', '<div style="' + P.ui.topicStyle(ctx.topic) + '">' + bar(ctx) + html + '</div>');
+  }
+
+  /** #/play/:mode/:topic. Для fix topic може бути «all» — усі «слабкі слова». */
   function start(el, mode, topicId, setScreen) {
+    if (mode === 'fix') { startFix(el, topicId, setScreen); return; }
     var t = P.content.topic(topicId);
     if (!t) { location.replace('#/'); return; }
     if (!MODES[mode]) { location.replace('#/topic/' + encodeURIComponent(t.id)); return; }
+    var ctx = topicCtx(t, mode);
     var c = P.content.cfg();
 
     if (mode === 'quiz') {
       var q = P.content.canQuiz(t.id);
       if (!q.ok) {
-        setScreen('stub', bar(t) + '<div class="card notice"><p>Для контрольної потрібно ≥ ' + q.need +
+        stub(ctx, setScreen, '<div class="card notice"><p>Для контрольної потрібно ≥ ' + q.need +
           ' перевірених слів, а в темі «' + esc(t.title) + '» їх ' + q.have + '. Пограй у тренування!</p></div>' +
           '<p><a class="btn btn-primary" href="#/play/training/' + encodeURIComponent(t.id) + '">Тренування</a></p>');
         return;
       }
-      renderNameForm(el, t, setScreen);
+      ctx.pick = function () {
+        var pool = P.content.wordsOf(t.id, { admittedOnly: !c.allowUnverifiedInGraded });
+        return sample(pool, c.quizSize, c.exceptionShare, null, { preferThree: true });
+      };
+      renderNameForm(el, ctx, setScreen, c.quizSize);
       return;
     }
-    begin(el, t, mode, setScreen, {});
+    var all = P.content.wordsOf(t.id);
+    var weak = shuffle(all.filter(function (w) { return P.progress.isWeak(w.id); }));
+    begin(el, ctx, setScreen, {}, sample(all, c.trainingSize, c.exceptionShare, null, { first: weak }));
   }
 
-  function renderNameForm(el, t, setScreen) {
-    var prof = P.progress.profile();
+  /** «Виправити помилки»: слова з помилками щойно завершеної гри або всі «слабкі слова» теми. */
+  function startFix(el, topicId, setScreen) {
+    var t = topicId && topicId !== 'all' ? P.content.topic(topicId) : null;
+    var words;
+    if (fixIds && fixIds.length) {
+      words = fixIds.map(function (id) { return P.content.word(id); }).filter(Boolean);
+    } else {
+      var weak = P.progress.weak();
+      words = P.content.state.data.words.filter(function (w) { return weak[w.id] && (!t || w.topic === t.id); });
+    }
+    fixIds = null;
+    var first = t || (words[0] && P.content.topic(words[0].topic)) || P.content.topics()[0];
+    if (!first) { location.replace('#/'); return; }
+    var ctx = { topic: first, title: t ? t.title : 'Мої помилки', mode: 'fix',
+      back: t ? '#/topic/' + encodeURIComponent(t.id) : '#/', topicIds: t ? [t.id] : [], quizId: '', key: '' };
+    if (!words.length) {
+      stub(ctx, setScreen, '<div class="card notice"><p>Помилок для виправлення немає. Так тримати!</p></div>' +
+        '<p><a class="btn btn-primary" href="' + ctx.back + '">Назад</a></p>');
+      return;
+    }
+    begin(el, ctx, setScreen, {}, shuffle(words).slice(0, 12));
+  }
+
+  /** #/test/:id — контрольна вчителя (ТЗ § 4, § 5.2). */
+  function startTest(el, testId, setScreen) {
+    var q = P.content.test(testId), st = P.content.state;
+    var first = q && P.content.topic(q.topics[0] || ((P.content.word(q.wordIds[0]) || {}).topic));
+    var ctx = { topic: first || P.content.topics()[0] || { id: '', hex: '#2457E6', on: '#FFFFFF' },
+      title: q ? q.title : 'Контрольна', mode: 'quiz', back: '#/', quizId: testId,
+      topicIds: q ? q.topics : [], key: 'test:' + testId };
+    if (!q) {
+      var loading = st.sheet.status === 'loading' || (st.sheet.status === 'off' && P.content.workspace());
+      stub(ctx, setScreen, '<div class="card notice"><p>' + (loading ? 'Завантажуємо контрольну…' :
+        '<b>Контрольну не знайдено.</b> Попроси вчителя відкрити посилання ще раз.') + '</p></div>');
+      return;
+    }
+    if (!q.ready) {
+      stub(ctx, setScreen, '<div class="card notice"><p><b>Контрольна ще не готова.</b> Скажи про це вчителю.</p></div>');
+      return;
+    }
     var c = P.content.cfg();
+    ctx.pick = function () {
+      if (q.wordIds.length) {
+        // Слова вибрані вручну: усі отримують ті самі слова в різному порядку.
+        return shuffle(q.wordIds.map(function (id) { return P.content.word(id); })
+          .filter(function (w) { return w && (w.admitted || c.allowUnverifiedInGraded); }));
+      }
+      var pool = P.content.state.data.words.filter(function (w) {
+        return q.topics.indexOf(w.topic) >= 0 && (w.admitted || c.allowUnverifiedInGraded);
+      });
+      return sample(pool, q.size, c.exceptionShare, null, { preferThree: true });
+    };
+    renderNameForm(el, ctx, setScreen, q.size);
+  }
+
+  function renderNameForm(el, ctx, setScreen, size) {
+    var prof = P.progress.profile();
     var ws = P.content.workspace();
-    // Клас підставлено з посилання класу (ТЗ § 3, учень п. 1).
+    // Клас підставлено з посилання для учнів (ТЗ § 3, учень п. 1).
     var className = ws && ws.className ? ws.className : prof.className;
-    setScreen('start', '<div style="' + P.ui.topicStyle(t) + '">' + bar(t) +
+    setScreen('start', '<div style="' + P.ui.topicStyle(ctx.topic) + '">' + bar(ctx) +
       '<form class="card form" id="start-form" novalidate>' +
-      '<h1 class="form-title">Контрольна</h1>' +
-      '<p class="hint">' + c.quizSize + ' слів. Оцінка за 12-бальною шкалою — за кількістю правильних відповідей.</p>' +
-      '<label class="field"><span>Імʼя та прізвище</span>' +
+      '<h1 class="form-title">' + (ctx.quizId ? esc(ctx.title) : 'Контрольна') + '</h1>' +
+      '<p class="hint">' + size + ' слів. Оцінка за 12-бальною шкалою' +
+      (ws ? ', результат можна надіслати вчителю.' : '.') + '</p>' +
+      '<label class="field"><span>Прізвище та імʼя</span>' +
       '<input name="name" required maxlength="60" autocomplete="name" value="' + esc(prof.name) + '"></label>' +
       '<label class="field"><span>Клас</span>' +
       '<input name="className" maxlength="12" placeholder="5-А" value="' + esc(className) + '"></label>' +
-      '<p class="form-error" id="form-error" role="alert" hidden>Введи своє імʼя, щоб вчитель побачив результат.</p>' +
+      '<p class="form-error" id="form-error" role="alert" hidden>Введи прізвище та імʼя, щоб вчитель побачив результат.</p>' +
       '<button class="btn btn-primary btn-wide" type="submit">Почати</button>' +
       '</form></div>');
     var form = document.getElementById('start-form');
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var name = form.elements.name.value.trim().replace(/\s+/g, ' ');
-      var className = form.elements.className.value.trim();
+      var cls = form.elements.className.value.trim();
       if (!name) {
         document.getElementById('form-error').hidden = false;
         form.elements.name.focus();
         return;
       }
-      P.progress.saveProfile({ name: name, className: className });
-      begin(el, t, 'quiz', setScreen, { name: name, className: className });
+      P.progress.saveProfile({ name: name, className: cls });
+      begin(el, ctx, setScreen, { name: name, className: cls }, ctx.pick());
     });
     if (!prof.name) form.elements.name.focus();
   }
 
-  function begin(el, t, mode, setScreen, who) {
-    var c = P.content.cfg();
-    var graded = MODES[mode].graded;
-    var pool = P.content.wordsOf(t.id, { verifiedOnly: graded && !c.allowUnverifiedInGraded });
-    var size = graded ? c.quizSize : c.trainingSize;
-    var words = sample(pool, size, c.exceptionShare);
-    if (!words.length) {
-      setScreen('stub', bar(t) + '<div class="card notice"><p>У цій темі ще немає слів.</p></div>');
+  function begin(el, ctx, setScreen, who, words) {
+    if (!words || !words.length) {
+      stub(ctx, setScreen, '<div class="card notice"><p>Тут ще немає слів.</p></div>');
       return;
     }
     stop();
     G = {
-      el: el, setScreen: setScreen, topic: t, mode: mode, words: words, i: 0, answers: [],
-      locked: false, name: who.name || '', className: who.className || '',
+      el: el, setScreen: setScreen, ctx: ctx, topic: ctx.topic, mode: ctx.mode, words: words, i: 0, answers: [],
+      locked: false, name: who.name || '', className: who.className || '', streak: 0,
       version: P.content.version(), startedAt: Date.now()
     };
     document.addEventListener('keydown', onKey);
     renderQuestion();
+  }
+
+  /** Серія від 3 правильних поспіль (ТЗ § 5.4): геометрична позначка, без емодзі. */
+  function streakChip() {
+    if (!G || G.streak < 3) return '';
+    return '<span class="chip chip-streak" aria-label="' + G.streak + ' правильних поспіль">' +
+      '<span class="streak-mark" aria-hidden="true"></span>' + G.streak + ' поспіль</span> ';
   }
 
   function renderQuestion() {
@@ -138,7 +234,7 @@
 
     G.setScreen('play',
       '<div class="play" style="' + P.ui.topicStyle(t) + '">' +
-      bar(t, (G.i + 1) + ' / ' + n) +
+      bar(G.ctx, streakChip() + (G.i + 1) + ' / ' + n) +
       '<div class="progress" role="progressbar" aria-label="Прогрес" aria-valuemin="0" aria-valuemax="' + n +
       '" aria-valuenow="' + G.i + '">' + segs + '</div>' +
       '<div class="stage"><span class="deco deco-c" aria-hidden="true"></span><span class="deco deco-s" aria-hidden="true"></span>' +
@@ -166,6 +262,10 @@
     var newCard = false;
     if (correct && w.isException) newCard = P.progress.addCard(w.id);
     G.answers.push({ wordId: w.id, chosen: chosen, correct: correct });
+    G.streak = correct ? G.streak + 1 : 0;
+    P.progress.recordAnswer(w.id, correct);
+    var count = document.querySelector('.play-count');
+    if (count) count.innerHTML = streakChip() + (G.i + 1) + ' / ' + G.words.length;
 
     // кнопки
     Array.prototype.forEach.call(document.querySelectorAll('.btn-answer'), function (b) {
@@ -229,14 +329,15 @@
   /* ---------- результат ---------- */
 
   function finish() {
-    var g = G, t = g.topic;
+    var g = G, ctx = g.ctx, t = g.topic;
     var correct = g.answers.filter(function (a) { return a.correct; }).length;
     var total = g.words.length;
     var byId = {};
     g.words.forEach(function (w) { byId[w.id] = w; });
     var r = {
       id: 'r' + Date.now().toString(36),
-      mode: g.mode, topicId: t.id, topicTitle: t.title,
+      mode: g.mode, topicId: t.id, topicTitle: ctx.title, quizId: ctx.quizId || '',
+      topics: (ctx.topicIds || []).join(';'), back: ctx.back,
       total: total, correct: correct,
       mistakes: g.answers.filter(function (a) { return !a.correct; }).map(function (a) {
         var w = byId[a.wordId];
@@ -244,12 +345,14 @@
           explanation: w.explanation, paragraph: w.paragraph };
       }),
       date: P.grade.today(), ts: Date.now(), version: g.version,
-      name: g.name, className: g.className, room: '', team: ''
+      name: g.name, className: g.className
     };
     if (MODES[g.mode].graded) {
-      r.score = P.grade.grade(correct, total);
-      r.check = P.grade.checkCode({ name: r.name, topic: r.topicId, room: r.room, score: r.score, date: r.date });
-    } else {
+      r.g = P.grade.guessRate(g.words);
+      r.score = P.grade.grade(correct, total, r.g);
+      r.attempt = P.progress.nextAttempt(ctx.key || ('topic:' + t.id));
+      r.check = P.grade.checkCode({ name: r.name, quiz: r.quizId, topic: r.topicId, score: r.score, date: r.date });
+    } else if (g.mode === 'training') {
       r.stars = P.grade.stars(correct, total);
       r.newRecord = P.progress.saveStars(t.id, r.stars);
     }
@@ -259,12 +362,12 @@
     location.hash = '#/result';
   }
 
-  /** Поля Форми результатів (ТЗ § 9.3). topic — id теми: з ним кабінет перераховує код перевірки. */
+  /** Поля Форми результатів (ТЗ § 9.3). З topic/quiz кабінет перераховує код перевірки. */
   function payloadOf(r) {
     return {
-      name: r.name, className: r.className, topic: r.topicId, mode: r.mode,
-      room: r.room, team: r.team, score: r.score, total: r.total,
-      mistakes: r.mistakes.map(function (m) { return m.full + ' (обрано: ' + P.ui.optionLabel(m.chosen) + ')'; }).join('; '),
+      name: r.name, className: r.className, topic: r.quizId ? r.topics : r.topicId, quiz: r.quizId || '',
+      mode: 'quiz', attempt: r.attempt || 1, score: r.score, correct: r.correct, total: r.total,
+      mistakes: r.mistakes.map(function (m) { return m.wordId + ' ' + m.full + ' (обрано: ' + P.ui.optionLabel(m.chosen) + ')'; }).join('; '),
       check: r.check, version: r.version
     };
   }
@@ -330,7 +433,17 @@
     }
     var t = P.content.topic(r.topicId) || { id: r.topicId, title: r.topicTitle, hex: '#2457E6', on: '#FFFFFF', illustration: '' };
     var style = P.ui.topicStyle(t);
-    var again = '#/play/' + encodeURIComponent(r.mode) + '/' + encodeURIComponent(r.topicId);
+    var again = r.quizId ? '#/test/' + encodeURIComponent(r.quizId)
+      : r.mode === 'fix' ? (r.back || '#/') : '#/play/' + encodeURIComponent(r.mode) + '/' + encodeURIComponent(r.topicId);
+    // «Виправити помилки»: лише слова з помилками; у контрольній це тренування, оцінка не змінюється (ТЗ § 5.5).
+    var fixBtn = r.mistakes.length ? '<button class="btn btn-milk" type="button" id="fix-btn">Виправити помилки</button>' : '';
+    function bindFix() {
+      var b = document.getElementById('fix-btn');
+      if (b) b.addEventListener('click', function () {
+        fixIds = r.mistakes.map(function (m) { return m.wordId; });
+        location.hash = '#/play/fix/' + encodeURIComponent(r.quizId ? 'all' : r.topicId);
+      });
+    }
 
     if (MODES[r.mode] && MODES[r.mode].graded) {
       var lv = P.grade.level(r.score);
@@ -340,7 +453,7 @@
         '<div style="' + style + '">' +
         '<article class="cert" aria-label="Результат контрольної">' +
         '<div class="cert-top">' + P.ui.topicIllus(t, 'cert-illus') +
-        '<div><div class="cert-kicker">Контрольна</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
+        '<div><div class="cert-kicker">Контрольна' + (r.attempt > 1 ? ' · спроба ' + r.attempt : '') + '</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
         '<div class="grade-wrap"><span class="grade">' + r.score + '</span><span class="grade-of">балів<br>з 12</span></div>' +
         '<div class="level"><span class="chip chip-level">' + esc(lv.name) + ' рівень</span> <span class="level-msg">' + esc(lv.msg) + '</span></div>' +
         '<dl class="cert-meta">' +
@@ -356,9 +469,10 @@
         '<a class="link-small" id="prefill" href="#" target="_blank" rel="noopener" hidden>Відкрити форму (запасний варіант)</a>' +
         '</div>' : '<div class="card notice send-hint"><p><b>Попроси в учителя посилання класу</b>, щоб надсилати результати. ' +
         'А цей екран із кодом перевірки можна показати вчителю або зробити скриншот.</p></div>') +
+        '<nav class="result-actions">' + fixBtn + '<a class="btn btn-milk" href="#/">На головну</a></nav>' +
         mistakesHtml(r) +
-        '<nav class="result-actions"><a class="btn btn-milk" href="' + again + '">Ще раз</a>' +
-        '<a class="btn btn-milk" href="#/">На головну</a></nav></div>');
+        '<nav class="result-actions"><a class="btn btn-milk" href="' + again + '">Ще раз</a></nav></div>');
+      bindFix();
       var sendBtn = document.getElementById('send-btn');
       if (sendBtn) { sendBtn.addEventListener('click', function () { onSend(r); }); sendStatus(r); }
       if (r.score >= 10 && !r.confettiShown) {
@@ -372,18 +486,21 @@
         '<div style="' + style + '">' +
         '<article class="cert cert-train" aria-label="Результат тренування">' +
         '<div class="cert-top">' + P.ui.topicIllus(t, 'cert-illus') +
-        '<div><div class="cert-kicker">Тренування</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
-        '<div class="big-stars" aria-label="' + r.stars + ' з 3 зірок">' +
+        '<div><div class="cert-kicker">' + (r.mode === 'fix' ? 'Виправлення помилок' : 'Тренування') + '</div>' +
+        '<div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
+        (r.stars ? '<div class="big-stars" aria-label="' + r.stars + ' з 3 зірок">' +
         [1, 2, 3].map(function (k) { return '<span class="bstar' + (k <= r.stars ? ' on' : '') + '" style="--d:' + k + '">★</span>'; }).join('') +
-        '</div>' +
+        '</div>' : '') +
         '<p class="train-score">' + r.correct + ' з ' + r.total + ' правильно' +
         (r.newRecord ? ' · <span class="chip chip-card">новий рекорд</span>' : '') + '</p>' +
         '</article>' +
         mistakesHtml(r) +
-        '<nav class="result-actions"><a class="btn btn-primary" href="' + again + '">Ще раз</a>' +
-        (quiz.ok ? '<a class="btn btn-milk" href="#/play/quiz/' + encodeURIComponent(r.topicId) + '">Контрольна</a>' : '') +
+        '<nav class="result-actions">' + (fixBtn ? fixBtn.replace('btn-milk', 'btn-primary') : '') +
+        '<a class="btn ' + (fixBtn ? 'btn-milk' : 'btn-primary') + '" href="' + again + '">' + (r.mode === 'fix' ? 'Назад' : 'Ще раз') + '</a>' +
+        (quiz.ok && r.mode === 'training' ? '<a class="btn btn-milk" href="#/play/quiz/' + encodeURIComponent(r.topicId) + '">Контрольна</a>' : '') +
         '<a class="btn btn-milk" href="#/topic/' + encodeURIComponent(r.topicId) + '">Правила</a>' +
         '<a class="btn btn-milk" href="#/">На головну</a></nav></div>');
+      bindFix();
     }
   }
 
@@ -416,5 +533,5 @@
     setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 2800);
   }
 
-  P.game = { start: start, stop: stop, renderResult: renderResult, sample: sample, shuffle: shuffle, last: null, MODES: MODES };
+  P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop, renderResult: renderResult, sample: sample, shuffle: shuffle, last: null, MODES: MODES };
 })(window.Pravopys = window.Pravopys || {});

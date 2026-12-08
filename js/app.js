@@ -1,7 +1,7 @@
 /*
  * app.js — спільні UI-помічники, hash-роутинг, головна, ініціалізація.
- * Маршрути: #/  #/c/:workspace?k=5-А  #/topic/:id  #/play/:mode/:topic  #/join/:room
- *           #/result  #/collection  #/lesson  #/teacher
+ * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic
+ *           #/test/:id  #/result  #/collection  #/lesson  #/teacher
  */
 (function (P) {
   'use strict';
@@ -108,6 +108,14 @@
     return d.toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
+  /** Українська множина: plural(5, 'слово', 'слова', 'слів'). */
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  }
+
   var reduceMotion = function () {
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   };
@@ -117,7 +125,7 @@
     hasSprite: function (id) { return Object.prototype.hasOwnProperty.call(SPRITE, id); }, pattern: pattern, wordFull: wordFull,
     highlightExample: highlightExample, optionLabel: optionLabel, optionAria: optionAria,
     starsHtml: starsHtml, paraBadge: paraBadge, topicStyle: topicStyle, fmtTime: fmtTime,
-    reduceMotion: reduceMotion
+    reduceMotion: reduceMotion, plural: plural
   };
 
   /* ---------- екрани ---------- */
@@ -139,7 +147,7 @@
     return '<details class="class-pick"><summary class="chip chip-class" aria-label="Клас: ' + esc(label) + '">' +
       esc(label) + ' <span aria-hidden="true">▾</span></summary>' +
       '<div class="class-pop card"><p>Телефон памʼятає клас' + (ws.className ? ' <b>' + esc(ws.className) + '</b>' : '') +
-      ': результати контрольних ідуть вашому вчителю.</p><p class="hint">Щоб змінити клас, відкрийте нове посилання від учителя.</p>' +
+      ': результати контрольних ідуть твоєму вчителю.</p><p class="hint">Щоб змінити клас, відкрий нове посилання від учителя.</p>' +
       '<button class="btn btn-milk" type="button" id="forget-class">Забути клас</button></div></details>';
   }
 
@@ -154,18 +162,34 @@
         starsHtml(P.progress.stars(t.id)) + '</a>';
     }).join('');
     if (!tiles) {
-      tiles = '<div class="card notice"><p>Теми не знайдено. Перевірте <code>data/bundled.js</code> або сторінку перевірки контенту.</p></div>';
+      tiles = '<div class="card notice"><p>Теми не знайдено. Оновіть сторінку.</p></div>';
     }
+    var weak = P.progress.weak();
+    var weakN = P.content.state.data.words.filter(function (w) { return weak[w.id]; }).length;
+    var onboarding = P.progress.onboarded() ? '' :
+      '<section class="card onboard" id="onboard" aria-label="Як грати"><h2>Як грати</h2><ol class="onboard-steps">' +
+      '<li><b>Обери тему</b></li><li><b>Прочитай правило</b></li><li><b>Тренуйся</b> — без оцінки</li>' +
+      '<li><b>Пиши контрольну</b> — оцінка вчителю</li></ol>' +
+      '<button class="btn btn-primary" type="button" id="onboard-ok">Зрозуміло</button></section>';
     setScreen('home',
       '<header class="home-head"><div class="home-top"><h1 class="logo">Правопис<span class="logo-dash">-</span>гра</h1>' +
       classBadge() + '</div>' +
       '<p class="lead">Тренажер з орфографії · 5 клас</p></header>' +
+      onboarding +
       '<section class="tiles" aria-label="Теми">' + tiles + '</section>' +
       '<nav class="home-actions" aria-label="Інше">' +
       '<a class="btn btn-milk" href="#/collection">Колекція</a>' +
       '<a class="btn btn-milk" href="#/lesson">Урок</a></nav>' +
+      (weakN ? '<p class="fix-link"><a href="#/play/fix/all">Виправ помилки: ' + weakN + ' ' +
+        plural(weakN, 'слово', 'слова', 'слів') + ' →</a></p>' : '') +
       '<p class="teacher-link"><a href="#/teacher">Для вчителя →</a></p>' +
       '<footer class="foot">Правила — «Український правопис» 2019 · контент v' + esc(P.content.version()) + '</footer>', soft);
+    var ok = document.getElementById('onboard-ok');
+    if (ok) ok.addEventListener('click', function () {
+      P.progress.setOnboarded();
+      var box = document.getElementById('onboard');
+      if (box) box.parentNode.removeChild(box);
+    });
     var forget = document.getElementById('forget-class');
     if (forget) forget.addEventListener('click', function () {
       if (P.outbox.pendingCount() && !window.confirm('Є ненадіслані результати. Вони все одно надішлються вчителю. Забути клас?')) return;
@@ -174,14 +198,18 @@
     });
   }
 
-  /** #/c/:workspace?k=5-А — запам'ятати простір і клас, перейти на головну (ТЗ § 5.2). */
+  /**
+   * #/c/:workspace?k=5-А&t=<id> — запам'ятати простір і клас, перейти на головну
+   * або одразу в контрольну вчителя (ТЗ § 5.2).
+   */
   function openClassLink(id, query) {
     if (!P.content.isWorkspaceId(id)) {
-      renderStub('Посилання класу', 'Посилання класу пошкоджене. Попросіть у вчителя нове або відкрийте QR ще раз.');
+      renderStub('Посилання для учнів', 'Посилання пошкоджене. Попроси в учителя нове або відскануй QR ще раз.');
       return;
     }
     P.content.setWorkspace(id, query.k != null ? query.k : null);
-    location.replace('#/');
+    var t = /^[A-Za-z0-9_-]{1,40}$/.test(query.t || '') ? query.t : '';
+    location.replace(t ? '#/test/' + encodeURIComponent(t) : '#/');
     P.content.refresh();
   }
 
@@ -219,16 +247,13 @@
         case 'c': openClassLink(parts[1], query); break;
         case 'topic': P.reference.renderTopic(app, parts[1], setScreen); break;
         case 'play': P.game.start(app, parts[1], parts[2], setScreen); break;
+        case 'test': P.game.startTest(app, parts[1], setScreen); break;
         case 'result': P.game.renderResult(app, setScreen); break;
         case 'collection': P.reference.renderCollection(app, setScreen); break;
         case 'teacher': P.teacher.render(app, setScreen); break;
         case 'lesson':
-          renderStub('Урок', 'Режими «Урок: 2 команди» та «Команди з телефонів» зʼявляться на наступному етапі. ' +
+          renderStub('Урок', 'Урок на проекторі для двох команд зʼявиться на наступному етапі. ' +
             'Поки що можна грати в тренування й контрольну з головної.');
-          break;
-        case 'join':
-          renderStub('Вхід до кімнати', 'Вхід за кодом кімнати' + (parts[1] ? ' <b>' + esc(parts[1]) + '</b>' : '') +
-            ' зʼявиться на наступному етапі. Поки що обери тему на головній і пройди контрольну.');
           break;
         default:
           location.replace('#/');
@@ -266,6 +291,8 @@
       renderBanner();
       // Тихо оновлюємо лише головну (і сторінку вчителя), не гру.
       if (current.name === '') renderHome(true);
+      // Контрольна вчителя могла щойно завантажитись з Таблиці.
+      else if (current.name === 'test' && !P.game.active() && !document.getElementById('start-form')) route();
       else if (current.name === 'teacher') P.teacher.render(app, setScreen, true);
       // Дані класу (лист settings) могли щойно зʼявитись — надсилаємо чергу.
       if (P.outbox.pendingCount()) P.outbox.flush();

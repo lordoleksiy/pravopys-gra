@@ -1,5 +1,5 @@
 /*
- * grade.js — оцінка 1–12 (ТЗ § 6), код перевірки (ТЗ § 7), черга outbox
+ * grade.js — оцінка 1–12 з поправкою на вгадування (ТЗ § 6), код перевірки (ТЗ § 7), черга outbox
  * і фонове надсилання у Google Форму (POST no-cors).
  */
 (function (P) {
@@ -12,10 +12,23 @@
     { min: 10, max: 12, name: 'Високий', msg: 'Чудово!' }
   ];
 
-  /** max(1, round(правильні / усього × 12)); при 12 словах = кількість правильних, мін. 1. */
-  function grade(correct, total) {
+  /** g — середня ймовірність вгадати: середнє (1 / кількість варіантів) по словах. */
+  function guessRate(words) {
+    if (!words || !words.length) return 0.5;
+    return words.reduce(function (s, w) { return s + 1 / Math.max(2, (w.options || []).length || 2); }, 0) / words.length;
+  }
+
+  /**
+   * Оцінка з поправкою на вгадування (ТЗ § 6):
+   * max(1, round(12 × (c − g·n) / (n − g·n))), round — до найближчого, .5 вгору.
+   */
+  function grade(correct, total, g) {
     if (!total) return 1;
-    return Math.max(1, Math.min(12, Math.round(correct / total * 12)));
+    if (typeof g !== 'number' || !(g >= 0 && g < 1)) g = 0.5;
+    var base = g * total;
+    var raw = 12 * (correct - base) / (total - base);
+    // Округлення з допуском на похибку дробів (наприклад 8.4999999 → 8.5 → 9).
+    return Math.max(1, Math.min(12, Math.floor(raw + 0.5 + 1e-9)));
   }
 
   function level(g) {
@@ -38,9 +51,9 @@
   // Апостроф в імені (Марʼяна) учень і вчитель можуть набрати різними символами — зводимо до ʼ.
   function normName(s) { return String(s || '').trim().replace(/\s+/g, ' ').replace(/['’`ʼ]/g, 'ʼ').toLowerCase(); }
 
-  /** 6 символів: hash(ім'я + тема + код кімнати + бали + дата) mod 36^6. */
+  /** 6 символів: hash(ім'я + тема або id контрольної + бали + дата) mod 36^6 (ТЗ § 7.4). */
   function checkCode(o) {
-    var s = [normName(o.name), String(o.topic || '').trim().toLowerCase(), String(o.room || '').trim(),
+    var s = [normName(o.name), String(o.quiz || o.topic || '').trim().toLowerCase(),
       String(parseInt(o.score, 10)), String(o.date || '').trim()].join('|');
     var n = P.util.hash53(s) % Math.pow(36, 6);
     return ('00000' + n.toString(36).toUpperCase()).slice(-6);
@@ -169,6 +182,7 @@
   P.grade = {
     LEVELS: LEVELS,
     grade: grade,
+    guessRate: guessRate,
     level: level,
     stars: stars,
     today: today,

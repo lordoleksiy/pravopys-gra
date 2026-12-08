@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Автоперевірка слів — Правопис-гра</title>
+  <style>
+    body { font: 16px/1.45 system-ui, sans-serif; background: #F8F7F2; color: #202321; max-width: 960px; margin: 0 auto; padding: 16px; }
+    button { font: 700 16px system-ui, sans-serif; padding: 10px 16px; border: 2px solid #202321; border-radius: 12px; background: #F8F7F2; box-shadow: 3px 3px 0 #202321; cursor: pointer; margin: 0 8px 8px 0; }
+    button:active { transform: translate(3px, 3px); box-shadow: none; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { border: 1px solid #202321; padding: 3px 6px; text-align: left; }
+    .err { color: #D93A3A; } .ok { color: #13924A; }
+  </style>
+</head>
+<body>
+  <h1>Автоперевірка слів (ТЗ § 9.6)</h1>
+  <p>Інструмент розробника. Відкривайте з GitHub Pages або локального сервера (для CORS). Запити до LanguageTool йдуть пакетами з паузою 3,5 с.</p>
+  <p>
+    <button id="run">Перевірити вбудовані слова</button>
+    <button id="bad">Зіпсовані слова</button>
+    <button id="off">Офлайн-прогін</button>
+  </p>
+  <p id="cors">CORS: не перевірено</p>
+  <p id="summary"></p>
+  <div id="out"></div>
+  <p id="credit"></p>
+
+  <script src="../config.js"></script>
+  <script src="../data/bundled.js"></script>
+  <script src="../js/progress.js"></script>
+  <script src="../js/content.js"></script>
+  <script src="../js/wordcheck.js"></script>
+  <script>
+    (function (P) {
+      var W = P.wordcheck, $ = function (id) { return document.getElementById(id); };
+      var data, ctx;
+      document.getElementById('credit').innerHTML = W.LT_CREDIT_HTML;
+
+      function init() {
+        if (data) return;
+        P.content.init();
+        data = P.content.state.data;
+        ctx = {
+          topicExists: function (id) { return data.topics.some(function (t) { return t.id === id; }); },
+          ruleExists: function (id) { return data.rules.some(function (r) { return r.id === id; }); }
+        };
+      }
+      function esc(s) { return P.util.esc(String(s == null ? '' : s)); }
+      function corrupt(w) {
+        var a = w.answer === P.util.APOS ? P.util.NOTHING : P.util.APOS;
+        var c = {};
+        Object.keys(w).forEach(function (k) { c[k] = w[k]; });
+        c.answer = a;
+        c.full = w.display.replace('_', a === P.util.NOTHING ? '' : a);
+        return c;
+      }
+      function show(words, res, label, expectNoOk) {
+        var byId = {}, ok = 0, rows = '';
+        words.forEach(function (w) { byId[w.id] = w; });
+        res.forEach(function (r) {
+          if (r.autoCheck === 'ok') ok++;
+          var w = byId[r.id];
+          rows += '<tr><td>' + esc(w.full) + '</td><td>' + r.verdict + '</td><td>' + esc(r.ruleId) +
+            '</td><td class="' + (r.autoCheck === 'ok' ? 'ok' : 'err') + '">' + r.autoCheck +
+            '</td><td>' + esc(r.autoNote) + '</td></tr>';
+        });
+        var pct = res.length ? Math.round(100 * ok / res.length) : 0;
+        var msg = label + ': ok ' + ok + ' з ' + res.length + ' (' + pct + ' %). ';
+        if (expectNoOk) msg += ok === 0 ? '<b class="ok">Жодне зіпсоване слово не пройшло.</b>' : '<b class="err">ПРОВАЛ: зіпсовані слова пройшли.</b>';
+        else msg += pct >= 90 ? '<b class="ok">Ворота ≥ 90 % пройдено.</b>' : '<b class="err">Нижче воріт 90 %.</b>';
+        $('summary').innerHTML = msg;
+        $('out').innerHTML = '<table><tr><th>Слово</th><th>Вердикт</th><th>Правило</th><th>autoCheck</th><th>autoNote</th></tr>' + rows + '</table>';
+      }
+      function run(words, opts, label, expectNoOk) {
+        init();
+        $('summary').textContent = 'Перевіряю…';
+        W.check(words, ctx, opts).then(function (res) {
+          show(words, res, label, expectNoOk);
+          if (!(opts && opts.offline)) {
+            var net = res.some(function (r) { return /Немає зʼєднання/.test(r.autoNote); });
+            $('cors').innerHTML = net ? '<span class="err">CORS/мережа: помилка, словник недоступний</span>' : '<span class="ok">CORS/мережа: OK</span>';
+          }
+        });
+      }
+      $('run').onclick = function () { init(); run(data.words, null, 'Вбудовані слова', false); };
+      $('bad').onclick = function () { init(); run(data.words.map(corrupt), null, 'Зіпсовані слова', true); };
+      $('off').onclick = function () {
+        init();
+        run(data.words, { offline: true }, 'Офлайн: вбудовані', false);
+      };
+    })(window.Pravopys);
+  </script>
+</body>
+</html>
