@@ -41,7 +41,18 @@
 
   /* ---------- вхід ---------- */
 
-  var token = null, tokenExp = 0, tokenClient = null, gisLoading = null;
+  // Токен (~1 год) зберігається в localStorage, щоб перезавантаження сторінки не вимагало входу знову.
+  // Після закінчення — вхід одним кліком без екрана згоди (login_hint). «Вийти» стирає все.
+  var saved = P.store.get('teacher.auth', null) || {};
+  var token = saved.token || null, tokenExp = +saved.exp || 0, hint = saved.hint || '';
+  var tokenClient = null, gisLoading = null;
+  if (token && Date.now() >= tokenExp) token = null;
+
+  function saveAuth() {
+    if (!token && !hint) { P.store.remove('teacher.auth'); return; }
+    P.store.set('teacher.auth', { token: token || '', exp: token ? tokenExp : 0, hint: hint });
+  }
+  function setHint(email) { if (email && email !== hint) { hint = email; saveAuth(); } }
 
   function clientId() { return P.content.cfg().googleClientId; }
 
@@ -100,7 +111,7 @@
     if (why) return Promise.reject(new Error(why));
     return loadGis().then(function () {
       return new Promise(function (resolve, reject) {
-        tokenClient = google.accounts.oauth2.initTokenClient({
+        var cfg = {
           client_id: clientId(),
           scope: SCOPE,
           callback: function (resp) {
@@ -111,10 +122,13 @@
             }
             token = resp.access_token;
             tokenExp = Date.now() + (parseInt(resp.expires_in, 10) || 3600) * 1000 - 60000;
+            saveAuth();
             resolve();
           },
           error_callback: function (e) { reject(authError((e && e.type) || 'unknown', e && e.message)); }
-        });
+        };
+        if (hint) cfg.login_hint = hint;
+        tokenClient = google.accounts.oauth2.initTokenClient(cfg);
         tokenClient.requestAccessToken({ prompt: '' });
       });
     });
@@ -125,7 +139,8 @@
   /** «Вийти»: відкликає доступ сайту. Файли лишаються в Диску. */
   function signOut() {
     var t = token;
-    token = null; tokenExp = 0;
+    token = null; tokenExp = 0; hint = '';
+    saveAuth();
     return new Promise(function (resolve) {
       if (!t || !(window.google && google.accounts && google.accounts.oauth2)) { resolve(); return; }
       try { google.accounts.oauth2.revoke(t, function () { resolve(); }); } catch (e) { resolve(); }
@@ -158,7 +173,7 @@
         var err = new Error(msg);
         err.status = r.status;
         err.reason = reason;
-        if (r.status === 401) { token = null; err.code = 'auth'; err.message = 'Сеанс входу завершився. Увійдіть ще раз.'; }
+        if (r.status === 401) { token = null; saveAuth(); err.code = 'auth'; err.message = 'Сеанс входу завершився. Увійдіть ще раз.'; }
         if (r.status === 403 && /admin|policy|domain|organization/i.test(msg + reason)) err.message = policyMessage() + ' (' + msg + ')';
         throw err;
       });
@@ -210,7 +225,6 @@
       if (r[1].length) {
         ws.contentId = r[1][0].id;
         ws.filled = !!(r[1][0].appProperties && r[1][0].appProperties.filled === '1');
-        if (r[1].length > 1) ws.warnings.push('Знайдено ' + r[1].length + ' Таблиці контенту — використовується найновіша. Зайві можна видалити в Диску.');
       }
       var forms = r[2];
       if (!ws.contentId) { ws.formId = forms.length ? forms[0].id : ''; return ws; }
@@ -237,7 +251,10 @@
   }
 
   function account() {
-    return api('GET', DRIVE + '/about?fields=' + q('user(displayName,emailAddress)')).then(function (r) { return r.user || {}; });
+    return api('GET', DRIVE + '/about?fields=' + q('user(displayName,emailAddress)')).then(function (r) {
+      setHint(r.user && r.user.emailAddress);
+      return r.user || {};
+    });
   }
 
   /* ---------- Таблиця вчителя (ТЗ § 7.2, § 9.1) ---------- */
@@ -275,10 +292,8 @@
       [''],
       ['Кілька слів: кабінет → «Слова» → «Додати слово». Автоперевірка запуститься сама.'],
       ['Контрольна: кабінет → «Контрольні» → «Нова контрольна».'],
-      ['Багато слів або нова тема:'],
-      ['1. Скопіюйте промпт для ШІ (docs/AI_PROMPT.md на сайті гри) і вставте його в чат ШІ разом із текстом потрібного § з PDF «Українського правопису» 2019.'],
-      ['2. ШІ поверне рядки для листів topics / rules / words. Вставте їх у кінець відповідних листів.'],
-      ['3. Кабінет → «Слова» → «Перевірити всі»: помилки з номером рядка, автоперевірка, список для ручної перевірки.'],
+      ['Багато слів: кабінет → «Слова» → «Згенерувати з ШІ» (потрібен ключ OpenRouter). Слова проходять автоперевірку, ви обираєте, що додати.'],
+      ['Рядки, вставлені сюди вручну: кабінет → «Слова» → «Перевірити всі».'],
       [''],
       ['Правила'],
       ['• Рядки з example = TRUE — зразки, гра їх ігнорує.'],
@@ -440,17 +455,19 @@
     });
   }
 
-  /** Додає рядок у кінець листа. Повертає номер рядка. */
-  function appendRow(id, tab, obj) {
+  /** Додає рядки в кінець листа одним записом. Повертає номер першого доданого рядка. */
+  function appendRows(id, tab, objs) {
     return readTab(id, tab).then(function (data) {
       return ensureHeader(id, tab, data).then(function (header) {
         var rowNum = data.rows.length + 2;
         return api('PUT', SHEETS + '/' + id + '/values/' + q(tab + '!A' + rowNum) + '?valueInputOption=RAW',
-          { range: tab + '!A' + rowNum, majorDimension: 'ROWS', values: [rowFor(header, obj)] })
+          { range: tab + '!A' + rowNum, majorDimension: 'ROWS', values: objs.map(function (o) { return rowFor(header, o); }) })
           .then(function () { return rowNum; });
       });
     });
   }
+
+  function appendRow(id, tab, obj) { return appendRows(id, tab, [obj]); }
 
   /**
    * Оновлює рядок із цим id (номер рядка — лише підказка: вчитель міг вставити рядки).
@@ -817,12 +834,14 @@
     unavailableReason: unavailableReason,
     signIn: signIn,
     signedIn: signedIn,
+    hint: function () { return hint; },
     signOut: signOut,
     account: account,
     find: find,
     ensure: ensure,
     readSettings: readSettings,
     appendRow: appendRow,
+    appendRows: appendRows,
     updateById: updateById,
     updateMany: updateMany,
     cleanupBundled: cleanupBundled,

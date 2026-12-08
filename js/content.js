@@ -97,7 +97,8 @@
       networkTimeoutMs: posInt(c.networkTimeoutMs, 5000),
       exceptionShare: typeof c.exceptionShare === 'number' ? c.exceptionShare : 0.3,
       googleClientId: typeof c.googleClientId === 'string' ? c.googleClientId.trim() : '',
-      pravopysPdfUrl: isUrl(c.pravopysPdfUrl) ? c.pravopysPdfUrl : ''
+      pravopysPdfUrl: isUrl(c.pravopysPdfUrl) ? c.pravopysPdfUrl : '',
+      aiModel: typeof c.aiModel === 'string' ? c.aiModel.trim() : ''
     };
   }
 
