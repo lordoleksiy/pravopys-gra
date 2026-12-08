@@ -29,6 +29,7 @@
     builder: null,    // конструктор контрольної: { id?, title, topics, size, manual, wordIds, error }
     openTest: '',     // id контрольної з розгорнутим посиланням / QR
     wordForm: null,   // форма «Додати слово»
+    aiForm: null,     // ШІ-помічник: { topic, count, wish, key, items, error }
     note: '',         // коротке повідомлення над вкладкою (збережено, перевірено…)
     working: ''       // дія, що триває (запис у Таблицю, автоперевірка)
   };
@@ -46,12 +47,13 @@
       document.head.appendChild(s);
     });
   }
-  function loaded() { return !!(P.google && P.qr && P.wordcheck); }
+  function loaded() { return !!(P.google && P.qr && P.wordcheck && P.ai); }
   function loadLibs() {
     if (loaded()) return Promise.resolve();
     if (!libs) {
       libs = Promise.all([P.google ? null : loadScript('js/google.js'), P.qr ? null : loadScript('js/vendor/qrcode.js'),
         P.wordcheck ? null : loadScript('js/wordcheck.js')])
+        .then(function () { return P.ai ? null : loadScript('js/ai.js'); })
         .catch(function (e) { libs = null; throw e; });
     }
     return libs;
@@ -196,7 +198,7 @@
     view.el = el; view.setScreen = setScreen;
     if (soft) {
       // Оновився контент (Таблиця): перемальовуємо, якщо вчитель не заповнює форму.
-      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.working) draw();
+      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.working) draw();
       return;
     }
     draw();
@@ -223,7 +225,7 @@
       (why ? '<p class="t-msg">' + esc(why) + '</p>' : '') +
       '<button class="btn btn-google" type="button" id="t-login"' + (why ? ' disabled' : '') + '>' +
       '<span class="g-mark" aria-hidden="true"><svg viewBox="0 0 18 18" width="18" height="18"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.7H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.96 10.72A5.4 5.4 0 0 1 3.68 9c0-.6.1-1.18.28-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.05l3-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.95l3 2.33C4.67 5.16 6.66 3.58 9 3.58z"/></svg></span>' +
-      'Увійти через Google</button>' +
+      (P.google && P.google.hint() ? 'Увійти як ' + esc(P.google.hint()) : 'Увійти через Google') + '</button>' +
       '<p class="t-small"><a href="privacy.html">Конфіденційність →</a></p></section>';
   }
 
@@ -283,7 +285,7 @@
     var body;
     switch (T.tab) {
       case 'results': body = resultsHtml(); break;
-      case 'words': body = T.wordForm ? wordFormHtml() : wordsHtml(); break;
+      case 'words': body = T.wordForm ? wordFormHtml() : T.aiForm ? aiHtml() : wordsHtml(); break;
       case 'settings': body = settingsHtml(); break;
       default: body = T.builder ? builderHtml() : testsHtml();
     }
@@ -667,10 +669,11 @@
         '<button class="btn btn-milk" type="button" data-edit-word="' + esc(w.id) + '">Змінити</button></div></li>';
     }).join('');
     return '<section class="card tsec"><div class="btn-row">' +
-      '<button class="btn btn-primary" type="button" id="w-add">Додати слово</button>' +
+      '<button class="btn btn-primary" type="button" id="w-ai">Згенерувати з ШІ</button>' +
+      '<button class="btn btn-milk" type="button" id="w-add">Додати слово</button>' +
       '<button class="btn btn-milk" type="button" id="w-check"' + (own.length ? '' : ' disabled') + '>Перевірити всі</button>' +
       '<a class="btn btn-milk" href="' + esc(P.google.sheetUrl(T.ws.contentId)) + '" target="_blank" rel="noopener">Відкрити Таблицю</a></div>' +
-      '<p class="hint">Багато слів одразу — через промпт для ШІ і вставку рядків у Таблицю (лист «Інструкція»), потім «Перевірити всі». ' +
+      '<p class="hint">«Згенерувати з ШІ» підбирає кілька слів для теми за ключем OpenRouter; кожне проходить автоперевірку, ви обираєте, що додати. ' +
       P.wordcheck.LT_CREDIT_HTML + '.</p></section>' +
       '<section class="card tsec"><h2>Перевірені слова по темах</h2><ul class="counters">' + counters + '</ul></section>' +
       (iss.errors.length ? '<section class="card tsec"><h2>Помилки в Таблиці <span class="chip">' + iss.errors.length + '</span></h2>' +
@@ -688,6 +691,7 @@
 
   function bindWords() {
     on('w-add', 'click', function () { openWordForm(null); });
+    on('w-ai', 'click', openAi);
     on('w-check', 'click', checkAll);
     on('w-refresh', 'click', function () { act('Оновлюємо з Таблиці…', function () { return P.content.refresh(true).then(function () { return ''; }); }); });
     all('[data-edit-word]').forEach(function (b) {
@@ -943,6 +947,147 @@
     });
   }
 
+  /* ---------- ШІ-помічник: генерація слів через OpenRouter ---------- */
+
+  function openAi() {
+    var topics = P.content.topics();
+    T.aiForm = { topic: topics.length ? topics[0].id : '', count: 10, wish: '', key: '', items: null, error: '' };
+    T.note = '';
+    draw();
+  }
+
+  function aiItemHtml(it, i) {
+    var w = it.w, r = it.res;
+    var word = w.display.split('_').length === 2 ? P.ui.wordFull(w) : esc(w.full);
+    var bad = r.autoCheck !== 'ok';
+    return '<li class="word-item' + (bad ? ' word-manual' : '') + '"><label class="word-line">' +
+      '<input type="checkbox" data-ai-item="' + i + '"' + (it.on ? ' checked' : '') + (it.invalid ? ' disabled' : '') + '> ' +
+      '<span class="pick-word">' + word + '</span>' +
+      '<small>' + esc(w.options.map(P.ui.optionLabel).join(' | ')) + (w.isException ? ' · виняток' : '') + ' · ' + esc(w.paragraph) + '</small>' +
+      '<span class="chip' + (bad ? ' chip-warn' : '') + '">' + (it.invalid ? 'помилка формату' : bad ? 'перевірити вручну' : 'перевірено ✓') + '</span></label>' +
+      '<p class="word-note">' + esc(w.explanation) + (bad && r.autoNote ? ' <b>' + esc(r.autoNote) + '</b>' : '') + '</p></li>';
+  }
+
+  function aiHtml() {
+    var a = T.aiForm, hasKey = !!P.ai.key();
+    var topicOpts = P.content.topics().map(function (t) {
+      return '<option value="' + esc(t.id) + '"' + (t.id === a.topic ? ' selected' : '') + '>' + esc(t.title) + '</option>';
+    }).join('');
+    var counts = [5, 10, 15, 20].map(function (n) {
+      return '<option' + (n === a.count ? ' selected' : '') + '>' + n + '</option>';
+    }).join('');
+    var picked = a.items ? a.items.filter(function (x) { return x.on; }).length : 0;
+    return '<section class="card tsec"><h2>Згенерувати слова з ШІ</h2>' +
+      (hasKey ? '' : '<label class="field"><span>Ключ OpenRouter</span>' +
+        '<input id="ai-key" autocomplete="off" spellcheck="false" placeholder="sk-or-…" value="' + esc(a.key) + '"></label>' +
+        '<p class="hint">Ключ створюється на <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. ' +
+        'Він зберігається лише в цьому браузері; змінити чи видалити — у «Налаштуваннях».</p>') +
+      '<div class="form-grid">' +
+      '<label class="field"><span>Тема</span><select id="ai-topic">' + topicOpts + '</select></label>' +
+      '<label class="field"><span>Скільки слів</span><select id="ai-count">' + counts + '</select></label>' +
+      '<label class="field"><span>Побажання (необовʼязково)</span><input id="ai-wish" maxlength="200" placeholder="напр. більше винятків, слова про природу" value="' + esc(a.wish) + '"></label>' +
+      '</div>' +
+      (a.error ? '<p class="t-msg" role="alert">' + esc(a.error) + '</p>' : '') +
+      '<div class="btn-row"><button class="btn ' + (a.items ? 'btn-milk' : 'btn-primary') + '" type="button" id="ai-go"' + (T.working ? ' disabled' : '') + '>' +
+      (a.items ? 'Згенерувати ще' : 'Згенерувати') + '</button>' +
+      '<button class="btn btn-milk" type="button" id="ai-cancel">Скасувати</button></div></section>' +
+      (a.items ? '<section class="card tsec"><h2>Що запропонував ШІ <span class="chip">' + a.items.length + '</span></h2>' +
+        (a.items.length ? '<p class="hint">Позначено слова, які підтвердила автоперевірка. Решту можна додати теж: вони потраплять у тренування, а в контрольну — після вашого «Правильно».</p>' +
+          '<ul class="word-list">' + a.items.map(aiItemHtml).join('') + '</ul>' +
+          '<button class="btn btn-primary" type="button" id="ai-save"' + (picked && !T.working ? '' : ' disabled') + '>Додати вибрані (' + picked + ')</button>'
+          : '<p class="empty">Нових слів немає: усе запропоноване вже є в темі. Спробуйте інше побажання.</p>') +
+        '</section>' : '');
+  }
+
+  function bindAi() {
+    var a = T.aiForm;
+    on('ai-key', 'input', function () { a.key = $('ai-key').value.trim(); });
+    on('ai-topic', 'change', function () { a.topic = $('ai-topic').value; a.items = null; draw(); });
+    on('ai-count', 'change', function () { a.count = parseInt($('ai-count').value, 10) || 10; });
+    on('ai-wish', 'input', function () { a.wish = $('ai-wish').value; });
+    on('ai-cancel', 'click', function () { T.aiForm = null; draw(); });
+    on('ai-go', 'click', generateAi);
+    on('ai-save', 'click', saveAi);
+    all('[data-ai-item]').forEach(function (c) {
+      c.addEventListener('change', function () { a.items[+c.getAttribute('data-ai-item')].on = c.checked; draw(); });
+    });
+  }
+
+  function generateAi() {
+    var a = T.aiForm;
+    a.error = '';
+    if (!P.ai.key()) {
+      if (!/^\S{20,}$/.test(a.key)) { a.error = 'Вставте ключ OpenRouter (починається з sk-or-).'; draw(); return; }
+      P.ai.setKey(a.key);
+      a.key = '';
+    }
+    act('ШІ підбирає слова, до хвилини…', function () {
+      return P.ai.generate(a.topic, a.count, a.wish).then(function (words) {
+        words.forEach(function (w, i) { w.id = 'ai-' + i; });
+        T.working = 'Автоперевірка ' + words.length + ' ' + P.ui.plural(words.length, 'слова', 'слів', 'слів') + '…';
+        draw();
+        return P.wordcheck.check(words, ctxForCheck()).then(function (res) {
+          a.items = words.map(function (w, i) {
+            var invalid = P.wordcheck.structure(w, ctxForCheck()).length > 0;
+            return { w: w, res: res[i], invalid: invalid, on: !invalid && res[i].autoCheck === 'ok' };
+          });
+          return '';
+        });
+      }, function (e) {
+        a.error = e.message || String(e);
+        return '';
+      });
+    });
+  }
+
+  function saveAi() {
+    var a = T.aiForm, picked = a.items.filter(function (x) { return x.on && !x.invalid; });
+    if (!picked.length) return;
+    var rows = picked.map(function (it) {
+      var w = it.w, r = it.res;
+      return {
+        id: P.util.newId('words'), topic: w.topic, display: w.display, options: w.options.join(' | '), answer: w.answer, full: w.full,
+        ruleId: w.ruleId || r.ruleId || '', paragraph: w.paragraph, isException: w.isException ? 'TRUE' : 'FALSE',
+        explanation: w.explanation, autoCheck: r.autoCheck, autoNote: r.autoCheck === 'ok' ? '' : r.autoNote,
+        verified: 'FALSE', verifiedAt: '', example: 'FALSE'
+      };
+    });
+    act('Додаємо ' + rows.length + ' ' + P.ui.plural(rows.length, 'слово', 'слова', 'слів') + ' в Таблицю…', function () {
+      return P.google.appendRows(T.ws.contentId, 'words', rows).then(function () {
+        return refreshUntil(function () { return rows.every(function (r) { return !!P.content.word(r.id); }); });
+      }).then(function () {
+        T.aiForm = null;
+        return '✓ Додано слів: ' + rows.length + '.';
+      });
+    });
+  }
+
+  function aiSettingsHtml() {
+    var k = P.ai.maskedKey();
+    return '<section class="card tsec"><h2>ШІ-помічник (OpenRouter)</h2>' +
+      '<p class="hint">Ключ і модель зберігаються лише в цьому браузері. Слова надсилаються тільки на openrouter.ai, без імен і результатів учнів.</p>' +
+      '<form id="ai-set" class="form-grid" novalidate>' +
+      '<label class="field"><span>Ключ' + (k ? ' (зараз ' + esc(k) + ')' : '') + '</span>' +
+      '<input name="key" autocomplete="off" spellcheck="false" placeholder="' + (k ? 'новий ключ, щоб замінити' : 'sk-or-…') + '"></label>' +
+      '<label class="field"><span>Модель</span><input name="model" spellcheck="false" value="' + esc(P.ai.model()) + '"></label>' +
+      '<div class="btn-row"><button class="btn btn-primary" type="submit">Зберегти</button>' +
+      (k ? '<button class="btn btn-milk" type="button" id="ai-forget">Видалити ключ</button>' : '') + '</div>' +
+      '</form></section>';
+  }
+
+  function bindAiSettings() {
+    var f = $('ai-set');
+    if (f) f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var k = f.elements.key.value.trim();
+      if (k) P.ai.setKey(k);
+      P.ai.setModel(f.elements.model.value.trim());
+      T.note = '✓ Налаштування ШІ збережено.';
+      draw();
+    });
+    on('ai-forget', 'click', function () { P.ai.setKey(''); T.note = 'Ключ OpenRouter видалено з цього браузера.'; draw(); });
+  }
+
   /* ---------- вкладка «Налаштування» ---------- */
 
   function settingsHtml() {
@@ -983,12 +1128,14 @@
       '<label class="field"><span>Код перевірки</span><input name="code" maxlength="6" autocapitalize="characters" required></label>' +
       '<button class="btn btn-primary" type="submit">Перевірити</button>' +
       '</form><p id="check-out" class="check-out" role="status"></p></section>' +
+      aiSettingsHtml() +
       '<section class="card tsec"><h2>Вийти</h2>' +
       '<p class="hint">Відкликає доступ сайту до вашого Диска на цьому пристрої. Файли лишаються в Диску; увійшовши знову, ви побачите все як було.</p>' +
       '<button class="btn btn-milk" type="button" id="t-logout">Вийти</button></section>';
   }
 
   function bindSettings() {
+    bindAiSettings();
     on('t-check', 'click', function () { runEnsure(false); });
     on('t-cleanup', 'click', function () {
       if (!window.confirm('Прибрати з Таблиці незмінені рядки вбудованих тем і слів? Змінені рядки лишаться як ваші власні.')) return;
@@ -1067,11 +1214,15 @@
     T.busy = 'Вхід…';
     T.message = '';
     draw();
-    P.google.signIn().then(function () {
-      T.busy = 'Шукаємо ваші файли в Диску…';
-      draw();
-      return Promise.all([P.google.find(), P.google.account().catch(function () { return null; })]);
-    }).then(function (r) {
+    P.google.signIn().then(resume, function (e) { toLogin(e.message || String(e)); });
+  }
+
+  /** Після входу (або з токеном, збереженим до перезавантаження): знайти простір у Диску. */
+  function resume() {
+    T.phase = 'busy';
+    T.busy = 'Шукаємо ваші файли в Диску…';
+    draw();
+    Promise.all([P.google.find(), P.google.account().catch(function () { return null; })]).then(function (r) {
       T.ws = r[0];
       T.user = r[1];
       T.steps = {};
@@ -1094,7 +1245,7 @@
     P.google.signOut().then(function () {
       ['teacher.tab', 'teacher.className'].forEach(function (k) { P.store.remove(k); });
       T.ws = null; T.user = null; T.results = null; T.steps = {}; T.stepsError = ''; T.tab = 'tests';
-      T.builder = null; T.wordForm = null; T.note = '';
+      T.builder = null; T.wordForm = null; T.aiForm = null; T.note = '';
       toLogin('Ви вийшли. Файли лишились у Google Диску.');
     });
   }
@@ -1116,7 +1267,7 @@
     if (T.phase !== 'ready') return;
     if (T.tab === 'tests') { if (T.builder) bindBuilder(); else bindTests(); }
     else if (T.tab === 'results') { bindResults(); if (!T.results && !T.resultsLoading && !T.resultsError) loadResults(); }
-    else if (T.tab === 'words') { if (T.wordForm) bindWordForm(); else bindWords(); }
+    else if (T.tab === 'words') { if (T.wordForm) bindWordForm(); else if (T.aiForm) bindAi(); else bindWords(); }
     else if (T.tab === 'settings') bindSettings();
   }
 
@@ -1126,13 +1277,14 @@
     view.el = el; view.setScreen = setScreen;
     if (soft) { render(el, setScreen, true); return; }
     window.scrollTo(0, 0);
-    if (loaded()) {
+    function start() {
       if (T.phase !== 'login' && !P.google.signedIn() && T.phase !== 'busy') T.phase = 'login';
+      if (T.phase === 'login' && P.google.signedIn()) { resume(); return; }
       draw();
-      return;
     }
+    if (loaded()) { start(); return; }
     setScreen('teacher', head('<div class="card tsec"><p class="busy">Завантаження кабінету…</p></div>'), true);
-    loadLibs().then(draw, function (e) {
+    loadLibs().then(start, function (e) {
       setScreen('teacher', head('<div class="card tsec"><p class="t-msg">' + esc(e.message) +
         '. Перевірте інтернет і оновіть сторінку.</p></div>'), true);
     });

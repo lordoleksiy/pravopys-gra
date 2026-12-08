@@ -1,13 +1,8 @@
 # Шрифти
 
-Покладіть сюди файли шрифту **Onest** (OFL, кирилиця + латиниця) у форматі woff2:
+**Onest** (SIL Open Font License 1.1, `OFL.txt`), взято з пакета `@fontsource/onest` 5.3.2.
+Файли `Onest-<latin|cyrillic>-<400|600|700|800>.woff2` — підмножини; `@font-face` у `styles.css`
+задає `unicode-range`, тож браузер вантажить лише потрібні (апостроф `ʼ` U+02BC — у latin).
+Разом ≈ 88 КБ (ТЗ § 12: ≤ 150 КБ).
 
-- `Onest-Regular.woff2` (400)
-- `Onest-SemiBold.woff2` (600)
-- `Onest-Bold.woff2` (700–800)
-
-Джерело: https://fonts.google.com/specimen/Onest (ліцензія SIL Open Font License — додайте поруч `OFL.txt`).
-Разом ≤ 150 КБ (ТЗ § 12); бажано підмножина cyrillic + latin.
-
-Поки файлів немає, сайт працює на системному шрифті (`system-ui`, Segoe UI, Roboto…) — це передбачено ТЗ (P10).
-Підключення — у `styles.css` (`@font-face`).
+Без цих файлів сайт працює на системному шрифті (P10).
