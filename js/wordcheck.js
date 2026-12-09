@@ -20,20 +20,42 @@
   var LT_CREDIT_HTML = 'Перевірка словником: <a href="https://languagetool.org" target="_blank" rel="noopener">LanguageTool</a>';
 
   // ---------- шаблони варіантів ----------
+  // options(answer, display): display потрібен там, де варіанти залежать від місця пропуску.
+  function afterGap(display) { var d = String(display || ''), i = d.indexOf('_'); return i < 0 ? '' : d.slice(i + 1).toLowerCase(); }
+  function beforeGap(display) { var d = String(display || ''), i = d.indexOf('_'); return i < 0 ? '' : d.slice(0, i).toLowerCase(); }
   var TEMPLATES = {
     'apostrophe': { options: function () { return [APOS, NOTHING, 'ь']; } },
-    'soft-sign': { options: function () { return ['ь', NOTHING]; } },
-    'simplification': { options: function (answer) { return [answer, NOTHING]; } },
-    'doubling': { options: function (answer) { return [answer, answer.slice(0, answer.length / 2)]; } }
+    // Перед о третій варіант — й (сьомий / район), § 26.
+    'soft-sign': { options: function (answer, display) {
+      return afterGap(display).charAt(0) === 'о' ? ['ь', 'й', NOTHING] : ['ь', NOTHING];
+    } },
+    // Літера, що випадає: к у дієсловах на -нути (тріснути), д після з/ж (виїзний, тижневий), інакше т (чесний), § 28.
+    'simplification': { options: function (answer, display) {
+      if (answer && answer !== NOTHING) return [answer, NOTHING];
+      var b = beforeGap(display).slice(-1), a = afterGap(display);
+      var letter = /^ну/.test(a) ? 'к' : (b === 'з' || b === 'ж') ? 'д' : 'т';
+      return [letter, NOTHING];
+    } },
+    // Подвоєна й одна літера в однаковому порядку, хоч яка з них правильна, § 29–30.
+    'doubling': { options: function (answer) {
+      var ch = Array.from(answer || '');
+      if (!ch.length) return null;
+      return [ch[0] + ch[0], ch[0]];
+    } }
   };
 
-  function optionsFor(topicId, answer) {
+  function optionsFor(topicId, answer, display) {
     var t = Object.prototype.hasOwnProperty.call(TEMPLATES, topicId) ? TEMPLATES[topicId] : null;
-    return t ? t.options(String(answer || '')) : null;
+    return t ? t.options(String(answer || ''), display) : null;
   }
 
   function normalize(s) {
     return String(s == null ? '' : s).replace(/['’]/g, APOS).trim().toLowerCase();
+  }
+
+  /** Форма для словника: регістр зберігається — у темі «Велика буква» «Дніпро» й «дніпро» різні слова. */
+  function dictKey(s) {
+    return String(s == null ? '' : s).replace(/['’]/g, APOS).trim();
   }
 
   function fill(display, opt) {
@@ -119,30 +141,96 @@
     return { expected: null, ruleId: '', note: '' };
   }
 
+  // ---------- рівень 2: мʼякий знак (§ 26–27) ----------
+  var CONS = 'бвгґджзклмнпрстфхцчшщ';
+  function expectSoftSign(w) {
+    var before = beforeGap(normalize(w.display)), after = afterGap(normalize(w.display));
+    var c = before.slice(-1), n = after.charAt(0);
+    if (!c) return { expected: null, ruleId: '', note: '' };
+    if (n === 'о' && CONS.indexOf(c) >= 0) return { expected: 'ь', ruleId: 'soft-sign-o', note: 'мʼякий приголосний перед о' };
+    if (c === 'н' && (/^[жчшщ]/.test(after) || /^(ськ|ств)/.test(after))) {
+      return { expected: NOTHING, ruleId: 'soft-sign-no-n', note: 'н перед ж, ч, ш, щ, -ськ-, -ств-' };
+    }
+    if ('зсц'.indexOf(c) >= 0 && /^к/.test(after)) return { expected: 'ь', ruleId: 'soft-sign-suffix', note: 'суфікс -зьк-, -ськ-, -цьк-' };
+    if (/[ео]н$/.test(before) && /^к/.test(after)) return { expected: 'ь', ruleId: 'soft-sign-suffix', note: 'суфікс -еньк-, -оньк-' };
+    if ('бпвмфр'.indexOf(c) >= 0 && (!after || CONS.indexOf(n) >= 0)) {
+      return { expected: NOTHING, ruleId: 'soft-sign-no-labial', note: 'губний або р у кінці складу' };
+    }
+    if (!after && 'дтзсцлн'.indexOf(c) >= 0) return { expected: 'ь', ruleId: 'soft-sign-end', note: 'мʼякий приголосний у кінці слова' };
+    return { expected: null, ruleId: '', note: 'Мʼякість приголосного автоматично не визначити' };
+  }
+
+  // ---------- рівень 2: спрощення (§ 28) ----------
+  var SIMPL_KEEP = ['кістлявий', 'пестливий', 'хвастливий', 'запʼястний', 'хворостняк', 'шістнадцять', 'шістсот',
+    'баластний', 'компостний', 'контрастний', 'форпостний', 'аванпостний'];
+  function expectSimplification(w) {
+    var before = beforeGap(normalize(w.display)), after = afterGap(normalize(w.display));
+    var c = before.slice(-1);
+    // Виняток визначаємо за словом з т на місці пропуску, а не за full: так зіпсована відповідь не стає «винятком».
+    var withT = before + 'т' + after;
+    var keep = SIMPL_KEEP.some(function (k) { return withT.indexOf(k) === 0; });
+    if ('сзж'.indexOf(c) < 0 || !c) return { expected: null, ruleId: '', note: '' };
+    if (keep) return { expected: 'т', ruleId: 'simplification-exceptions', note: 'слово-виняток' };
+    if (c === 'с' && /^ськ/.test(after)) return { expected: 'т', ruleId: 'simplification-exceptions', note: 'т перед -ськ- зберігається' };
+    if (/^ну/.test(after)) return { expected: NOTHING, ruleId: 'simplification-skn', note: 'група зкн, скн' };
+    if (/^[нл]/.test(after)) return { expected: NOTHING, ruleId: 'simplification-main', note: 'група ждн, здн, стн, стл' };
+    return { expected: null, ruleId: '', note: '' };
+  }
+
+  // ---------- рівень 2: подвоєння (§ 29–30) ----------
+  var DBL_PREFIXES = ['без', 'роз', 'від', 'під', 'над', 'об', 'в', 'з', 'перед', 'між'];
+  var DBL_NO_LONG = ['кутя', 'попадя', 'свиня', 'третя', 'статей'];
+  function expectDoubling(w) {
+    var before = beforeGap(normalize(w.display)), after = afterGap(normalize(w.display));
+    var ch = Array.from(normalize(w.answer));
+    var letter = ch[0];
+    if (!letter || ch.length > 2 || (ch.length === 2 && ch[0] !== ch[1])) return { expected: null, ruleId: '', note: '' };
+    var dbl = letter + letter;
+    if (DBL_NO_LONG.indexOf(before + letter + after) >= 0) return { expected: letter, ruleId: 'doubling-long-no', note: 'слово-виняток' };
+    if (DBL_PREFIXES.indexOf(before + letter) >= 0 && after) return { expected: dbl, ruleId: 'doubling-prefix', note: 'префікс + корінь' };
+    var v = VOWELS.indexOf(before.slice(-1)) >= 0;
+    if (v && 'дтзсцлнжчш'.indexOf(letter) >= 0) {
+      if (after === 'ь') return { expected: letter, ruleId: 'doubling-long-no', note: 'родовий множини на -нь' };
+      if (/^[яюєі]/.test(after)) return { expected: dbl, ruleId: 'doubling-long', note: 'подовжений мʼякий приголосний між голосними' };
+    }
+    return { expected: null, ruleId: '', note: 'Межу кореня й суфікса автоматично не визначити' };
+  }
+
+  var EXPECT = { apostrophe: expectApostrophe, 'soft-sign': expectSoftSign, simplification: expectSimplification, doubling: expectDoubling };
+  var RULE_TITLES_MORE = {
+    'soft-sign-end': 'Ь у кінці слова й складу', 'soft-sign-o': 'Ь перед о', 'soft-sign-suffix': 'Ь у суфіксах',
+    'soft-sign-no-n': 'Без ь: н перед ж, ч, ш, щ', 'soft-sign-no-cluster': 'Без ь між мʼякими приголосними',
+    'soft-sign-no-labial': 'Без ь після губних і р',
+    'simplification-main': 'Спрощення: ждн, здн, стн, стл', 'simplification-skn': 'Спрощення: зкн, скн',
+    'simplification-exceptions': 'Без спрощення',
+    'doubling-prefix': 'Префікс + корінь', 'doubling-suffix': 'Корінь + суфікс з н',
+    'doubling-long': 'Подовження мʼяких приголосних', 'doubling-long-no': 'Без подовження'
+  };
+  Object.keys(RULE_TITLES_MORE).forEach(function (k) { RULE_TITLES[k] = RULE_TITLES_MORE[k]; });
+
   function ruleCheck(w) {
     var out = { verdict: 'unknown', ruleId: '', note: '' };
-    if (!w || w.topic !== 'apostrophe') return out;
+    if (!w || !Object.prototype.hasOwnProperty.call(EXPECT, w.topic)) return out;
     var ans = normalize(w.answer);
-    if (ans === 'ь') {
+    if (ans === '-' || ans === '–') ans = NOTHING;
+    if (w.topic === 'apostrophe' && ans === 'ь') {
       out.verdict = 'contradicts';
       out.note = 'Суперечить правилу: у темі «Апостроф» варіант «ь» не буває правильним — якщо це виняток, позначте його';
       return out;
     }
-    var e = expectApostrophe(w);
+    var e = EXPECT[w.topic](w);
     out.ruleId = e.ruleId;
     if (!e.expected) { out.note = e.note; return out; }
-    if (ans === 'ʼ' || ans === NOTHING || ans === '-' || ans === '–') {
-      if (ans === '-' || ans === '–') ans = NOTHING;
-      if (ans === e.expected) {
-        out.verdict = 'match';
-        out.note = 'Відповідає правилу «' + (RULE_TITLES[e.ruleId] || '§ 7') + '»';
-      } else if (w.isException === true || w.isException === 'TRUE') {
-        out.verdict = 'exception';
-        out.note = 'Виняток із правила «' + (RULE_TITLES[e.ruleId] || '§ 7') + '»';
-      } else {
-        out.verdict = 'contradicts';
-        out.note = 'Суперечить правилу «' + (RULE_TITLES[e.ruleId] || '§ 7') + '» — якщо це виняток, позначте його';
-      }
+    var title = RULE_TITLES[e.ruleId] || (w.paragraph || '');
+    if (ans === e.expected) {
+      out.verdict = 'match';
+      out.note = 'Відповідає правилу «' + title + '»';
+    } else if (w.isException === true || w.isException === 'TRUE') {
+      out.verdict = 'exception';
+      out.note = 'Виняток із правила «' + title + '»';
+    } else {
+      out.verdict = 'contradicts';
+      out.note = 'Суперечить правилу «' + title + '» — якщо це виняток, позначте його';
     }
     return out;
   }
@@ -195,7 +283,7 @@
     try {
       var seen = {}, uniq = [];
       (forms || []).forEach(function (f) {
-        f = normalize(f);
+        f = dictKey(f);
         if (f && !seen[f]) { seen[f] = true; uniq.push(f); }
       });
       var bs = batches(uniq), known = {}, chain = Promise.resolve();
@@ -241,10 +329,10 @@
         var w = it.w, res = { id: w.id, autoCheck: 'manual', autoNote: '', ruleId: it.rc.ruleId || w.ruleId || '', verdict: it.rc.verdict };
         if (it.st.length) { res.autoNote = it.st.join('; '); return res; }
         if (!d.ok) { res.autoNote = 'Немає зʼєднання зі словником — перевірте вручну'; return res; }
-        var f = formsOf(w), nk = normalize(f.right);
+        var f = formsOf(w), nk = dictKey(f.right);
         if (!d.known[nk]) { res.autoNote = 'Словник не знає слова «' + f.right + '»'; return res; }
         for (var i = 0; i < f.wrong.length; i++) {
-          if (d.known[normalize(f.wrong[i])]) {
+          if (d.known[dictKey(f.wrong[i])]) {
             res.autoNote = 'Варіант «' + f.wrong[i] + '» теж є в словнику — можливо, два правильні написання';
             return res;
           }

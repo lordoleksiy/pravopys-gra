@@ -1,7 +1,7 @@
 /*
  * app.js — спільні UI-помічники, hash-роутинг, головна, ініціалізація.
- * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic
- *           #/test/:id  #/result  #/collection  #/lesson  #/teacher
+ * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic[/:genre]
+ *           #/test/:id  #/result  #/collection  #/teacher
  */
 (function (P) {
   'use strict';
@@ -18,9 +18,12 @@
     'rule-apostrophe-r': 2,
     'rule-apostrophe-prefix': 3,
     'rule-apostrophe-no-cluster': 4,
-    'rule-apostrophe-no-soft-r': 4
+    'rule-apostrophe-no-soft-r': 4,
+    'soft-sign': 5,
+    'simplification': 6,
+    'doubling': 7
   };
-  var SPRITE_CELLS = 5;
+  var SPRITE_CELLS = 8;
 
   /** Генерований геометричний патерн у кольорі теми (для тем без власної ілюстрації). */
   function pattern(seedId, hex) {
@@ -171,15 +174,18 @@
       '<li><b>Обери тему</b></li><li><b>Прочитай правило</b></li><li><b>Тренуйся</b> — без оцінки</li>' +
       '<li><b>Пиши контрольну</b> — оцінка вчителю</li></ol>' +
       '<button class="btn btn-primary" type="button" id="onboard-ok">Зрозуміло</button></section>';
+    P.game.sweep();
+    var aq = P.game.activeQuiz();
+    var resume = aq ? '<a class="card resume" href="' + P.game.quizHref(aq) + '"><b>Продовжити контрольну</b>' +
+      '<small>' + esc(aq.title) + ' · ' + aq.answers.length + ' з ' + aq.words.length + '</small></a>' : '';
     setScreen('home',
       '<header class="home-head"><div class="home-top"><h1 class="logo">Правопис<span class="logo-dash">-</span>гра</h1>' +
       classBadge() + '</div>' +
       '<p class="lead">Тренажер з орфографії · 5 клас</p></header>' +
-      onboarding +
+      resume + onboarding +
       '<section class="tiles" aria-label="Теми">' + tiles + '</section>' +
       '<nav class="home-actions" aria-label="Інше">' +
-      '<a class="btn btn-milk" href="#/collection">Колекція</a>' +
-      '<a class="btn btn-milk" href="#/lesson">Урок</a></nav>' +
+      '<a class="btn btn-milk" href="#/collection">Колекція</a></nav>' +
       (weakN ? '<p class="fix-link"><a href="#/play/fix/all">Виправ помилки: ' + weakN + ' ' +
         plural(weakN, 'слово', 'слова', 'слів') + ' →</a></p>' : '') +
       '<p class="teacher-link"><a href="#/teacher">Для вчителя →</a></p>' +
@@ -246,15 +252,11 @@
         case '': renderHome(); break;
         case 'c': openClassLink(parts[1], query); break;
         case 'topic': P.reference.renderTopic(app, parts[1], setScreen); break;
-        case 'play': P.game.start(app, parts[1], parts[2], setScreen); break;
+        case 'play': P.game.start(app, parts[1], parts[2], setScreen, parts[3]); break;
         case 'test': P.game.startTest(app, parts[1], setScreen); break;
         case 'result': P.game.renderResult(app, setScreen); break;
         case 'collection': P.reference.renderCollection(app, setScreen); break;
         case 'teacher': P.teacher.render(app, setScreen); break;
-        case 'lesson':
-          renderStub('Урок', 'Урок на проекторі для двох команд зʼявиться на наступному етапі. ' +
-            'Поки що можна грати в тренування й контрольну з головної.');
-          break;
         default:
           location.replace('#/');
       }
@@ -282,6 +284,8 @@
 
   function boot() {
     P.content.init();
+    // Незавершена контрольна, покинута ≥ 30 хв тому, закривається й надсилається (ТЗ § 7.4.1).
+    P.game.sweep();
     renderBanner();
     window.addEventListener('hashchange', route);
     route();

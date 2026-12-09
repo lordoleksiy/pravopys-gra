@@ -12,8 +12,13 @@
     { min: 10, max: 12, name: 'Високий', msg: 'Чудово!' }
   ];
 
-  /** g — середня ймовірність вгадати: середнє (1 / кількість варіантів) по словах. */
-  function guessRate(words) {
+  /**
+   * g — середня ймовірність вгадати (ТЗ § 6): «Обери правильно» — середнє (1 / кількість варіантів) по словах,
+   * «Знайди помилку» — 1/3, «Впиши літеру» — 0.
+   */
+  function guessRate(words, genre) {
+    if (genre === 'spot') return 1 / 3;
+    if (genre === 'type') return 0;
     if (!words || !words.length) return 0.5;
     return words.reduce(function (s, w) { return s + 1 / Math.max(2, (w.options || []).length || 2); }, 0) / words.length;
   }
@@ -94,14 +99,21 @@
     return p;
   }
 
-  function enqueue(payload) {
+  function curWs() { return (P.content.workspace() || {}).id || ''; }
+
+  /** Форма простору ws, якщо це поточний простір (інакше її ще треба дочекатись). */
+  function formOf(ws) { return !ws || ws === curWs() ? currentForm() : null; }
+
+  /** ws — простір, у якому почато контрольну (за замовчуванням поточний). */
+  function enqueue(payload, ws) {
     var list = load();
+    ws = ws || curWs();
     var e = {
       id: 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       payload: payload, status: 'pending', createdAt: Date.now(), attempts: 0, lastError: '',
       // Запис пам'ятає свою Форму: якщо учень потім відкриє посилання іншого класу,
       // результат усе одно піде вчителю, для якого його отримано (ТЗ § 5.2).
-      form: currentForm(), ws: (P.content.workspace() || {}).id || ''
+      form: formOf(ws), ws: ws
     };
     list.push(e);
     save(list);
@@ -173,6 +185,13 @@
     return base + '?usp=pp_url&' + params(payload, form).toString();
   }
 
+  /** Надсилання, яке переживає закриття вкладки (pagehide). true — браузер прийняв запит. */
+  function beacon(payload, ws) {
+    var form = formOf(ws);
+    if (!validForm(form) || !navigator.sendBeacon || navigator.onLine === false) return false;
+    try { return navigator.sendBeacon(form.action, params(payload, form)); } catch (e) { return false; }
+  }
+
   /** Одне надсилання без черги (тестовий запис кабінету — той самий шлях, що й в учня). */
   function sendNow(payload, form) {
     if (!validForm(form)) return Promise.reject(new Error('немає адреси Форми'));
@@ -198,6 +217,7 @@
     validForm: validForm,
     prefillUrl: prefillUrl,
     sendNow: sendNow,
+    beacon: beacon,
     pendingCount: function () { return load().filter(function (e) { return e.status === 'pending'; }).length; },
     onChange: function (fn) { listeners.push(fn); }
   };
