@@ -54,13 +54,13 @@
       document.head.appendChild(s);
     });
   }
-  function loaded() { return !!(P.google && P.qr && P.wordcheck && P.ai && P.classImport); }
+  function loaded() { return !!(P.google && P.qr && P.wordcheck && P.ai && P.classImport && P.textSource); }
   function loadLibs() {
     if (loaded()) return Promise.resolve();
     if (!libs) {
       libs = Promise.all([P.google ? null : loadScript('js/google.js'), P.qr ? null : loadScript('js/vendor/qrcode.js'),
         P.wordcheck ? null : loadScript('js/wordcheck.js'), P.classImport ? null : loadScript('js/classimport.js')])
-        .then(function () { return P.ai ? null : loadScript('js/ai.js'); })
+        .then(function () { return Promise.all([P.ai ? null : loadScript('js/ai.js'), P.textSource ? null : loadScript('js/textsource.js')]); })
         .catch(function (e) { libs = null; throw e; });
     }
     return libs;
@@ -542,7 +542,7 @@
       // Рядок до 2.6 без переліку слів: набір — допущені слова тем (тепер його можна переглянути й змінити).
       T.builder = {
         step: 2, id: copy ? '' : q.id, title: copy ? q.title + ' (копія)' : q.title, autoTitle: false, topics: q.topics.slice(),
-        className: q.className, minutes: plan.minutes || 0, level: 'normal', material: 'bank', wish: '',
+        className: q.className, minutes: plan.minutes || 0, level: 'normal', material: 'bank', wish: '', text: '', reused: [],
         cands: [], plan: plan, same: plan.blocks.every(function (bl) { return bl.fixed.length >= bl.count; }),
         error: '', preview: null, picker: -1, aiKey: ''
       };
@@ -550,7 +550,7 @@
     } else {
       T.builder = {
         step: 1, id: '', title: '', autoTitle: true, topics: topics.length ? [topics[0].id] : [], className: className(),
-        minutes: 0, level: 'normal', material: 'bank', wish: '', cands: [], plan: null, same: false,
+        minutes: 0, level: 'normal', material: 'bank', wish: '', text: '', reused: [], cands: [], plan: null, same: false,
         error: '', preview: null, picker: -1, aiKey: ''
       };
       T.builder.title = defaultTitle(T.builder.topics);
@@ -589,7 +589,7 @@
     var c = P.content.cfg();
     b.plan = P.genres.propose({ topics: b.topics, minutes: b.minutes, level: b.level, size: c.quizSize },
       bankOf(b).filter(function (w) { return bAdmitted(b, w) || bCand(b, w.id); }),
-      { prefer: b.cands.map(function (x) { return x.w.id; }) });
+      { prefer: b.cands.map(function (x) { return x.w.id; }).concat(b.reused || []) });
     b.plan.minutes = b.minutes || 0;
     b.preview = null;
   }
@@ -601,6 +601,8 @@
     if (!b.topics.length) { b.error = 'Виберіть хоча б одну тему.'; draw(); return; }
     if (b.autoTitle) b.title = b.topics.length === P.content.topics().length && b.topics.length > 1
       ? 'Підсумкова, ' + defaultTitle([]).split(', ').pop() : defaultTitle(b.topics);
+    if (b.material === 'text') { textCandidates(b); return; }
+    b.cands = []; b.reused = [];
     if (b.material !== 'ai') { proposePlan(b); b.step = 2; draw(); return; }
     if (!P.ai.key()) {
       if (!/^\S{20,}$/.test(b.aiKey)) { b.error = 'Вставте ключ OpenRouter (починається з sk-or-).'; draw(); return; }
@@ -619,7 +621,7 @@
         return P.wordcheck.check(words, ctxForCheck()).then(function (res) {
           // Некоректні (формат або жанри) не стають кандидатами; неоднозначні — з причиною й [Правильно].
           b.cands = aiItems(words, res, ctxForCheck()).filter(function (it) { return !it.invalid; })
-            .map(function (it) { return { w: it.w, res: it.res, verified: false }; });
+            .map(function (it) { return { w: it.w, res: it.res, verified: false, src: 'ai' }; });
           proposePlan(b);
           b.step = 2;
           return b.cands.length ? '' : 'ШІ не дав придатних слів — пропозиція з готових слів.';
@@ -627,6 +629,42 @@
       }, function (e) {
         b.error = e.message || String(e);
         return '';
+      });
+    });
+  }
+
+  /** Теми контрольної, для яких є детектор орфограм (§ 9.11: лише 4 вбудовані). */
+  function textTopics(b) { return b.topics.filter(function (t) { return P.wordcheck && P.wordcheck.hasDetector(t); }); }
+
+  /** Екран 1 → 2 з тексту: детектори → автоперевірка (словник лише для неправильних варіантів) → пропозиція. */
+  function textCandidates(b) {
+    var text = String(b.text || '').trim();
+    if (!textTopics(b).length) { b.error = 'Для вибраних тем «З тексту» не працює — через ШІ.'; draw(); return; }
+    if (text.length < 20) { b.error = 'Вставте текст вправи чи диктанту.'; draw(); return; }
+    var out = P.textSource.extract(text, b.topics, {
+      existing: function (t) { return P.content.state.data.words.filter(function (w) { return w.topic === t; }); },
+      rule: function (id) { return P.content.rule(id); },
+      topic: function (id) { return P.content.topic(id); }
+    });
+    if (!out.cands.length && !out.reused.length) {
+      b.error = 'У тексті не знайшлося слів з орфограмами тем «' + out.topics.map(topicTitle).join('», «') + '».';
+      draw();
+      return;
+    }
+    var words = out.cands;
+    words.forEach(function (w) { w.id = P.util.newId('words'); w.kind = 'word'; });
+    act('Автоперевірка ' + words.length + ' ' + P.ui.plural(words.length, 'слова', 'слів', 'слів') + ' з тексту…', function () {
+      return (words.length ? P.wordcheck.check(words, ctxForCheck(), { trustRight: true }) : Promise.resolve([])).then(function (res) {
+        b.cands = aiItems(words, res, ctxForCheck()).filter(function (it) { return !it.invalid; })
+          .map(function (it) { return { w: it.w, res: it.res, verified: false, src: 'text' }; });
+        b.reused = out.reused;
+        proposePlan(b);
+        b.step = 2;
+        var n = b.cands.length + b.reused.length;
+        return 'З тексту: ' + n + ' ' + P.ui.plural(n, 'слово', 'слова', 'слів') + ' з орфограмами' +
+          (b.reused.length ? ', з них ' + b.reused.length + ' вже є в банку' : '') +
+          (out.truncated ? '. Узято перші ' + P.textSource.MAX_CANDS + ' нових — решту додайте іншим текстом' : '') +
+          (out.skipped.length ? '. Для теми «' + out.skipped.map(topicTitle).join('», «') + '» — через ШІ' : '') + '.';
       });
     });
   }
@@ -645,6 +683,7 @@
         (cur === v ? ' checked' : '') + (dis ? ' disabled' : '') + '> ' + label + '</label>';
     }
     var hasKey = P.ai && !!P.ai.key();
+    var textOk = textTopics(b).length > 0, noText = b.topics.filter(function (t) { return textTopics(b).indexOf(t) < 0; });
     return '<section class="card tsec builder"><p class="kicker">Крок 1 з 3 · Мета і матеріал</p>' +
       '<h2>' + (b.id ? 'Змінити контрольну' : 'Нова контрольна') + '</h2>' +
       '<fieldset class="field"><legend>Теми</legend><div class="tchips">' + chips + '</div>' +
@@ -658,11 +697,15 @@
       ['easy', 'normal', 'hard'].map(function (l) { return radio('b-level', l, b.level, LEVEL_TITLES[l]); }).join('') + '</div></fieldset>' +
       '<fieldset class="field"><legend>Матеріал</legend>' +
       radio('b-material', 'bank', b.material, 'Готові слова <small>— ' + bank + ' ' + P.ui.plural(bank, 'перевірене', 'перевірених', 'перевірених') + '</small>') +
-      radio('b-material', 'text', b.material, 'З тексту <small>— вставте вправу чи диктант з підручника (скоро)</small>', true) +
+      radio('b-material', 'text', b.material, 'З тексту <small>— ' + (textOk ? 'вставте вправу чи диктант з підручника' : 'для цієї теми — через ШІ') + '</small>', !textOk) +
       radio('b-material', 'ai', b.material, 'Через ШІ <small>— ШІ запропонує нові слова</small>') + '</fieldset>' +
       (b.material === 'ai' ? '<div class="sub-form">' +
         (hasKey ? '' : '<label class="field"><span>Ключ OpenRouter</span><input id="b-aikey" spellcheck="false" autocomplete="off" placeholder="sk-or-…" value="' + esc(b.aiKey) + '"></label>') +
         '<label class="field"><span>Побажання (необовʼязково)</span><input id="b-wish" maxlength="200" value="' + esc(b.wish) + '" placeholder="наприклад, слова про природу"></label></div>' : '') +
+      (b.material === 'text' && textOk ? '<div class="sub-form"><label class="field"><span>Текст вправи чи диктанту</span>' +
+        '<textarea id="b-text" rows="7" maxlength="' + P.textSource.MAX_CHARS + '" placeholder="Вставте абзац з підручника — сайт знайде слова з орфограмами вибраних тем">' +
+        esc(b.text) + '</textarea></label><p class="hint">До ' + P.textSource.MAX_CHARS + ' символів. Без ШІ й без ключа; словник лише перевіряє, що неправильні варіанти — справді помилки.' +
+        (noText.length ? ' Для теми «' + noText.map(topicTitle).join('», «') + '» слова з тексту не шукаються — через ШІ.' : '') + '</p></div>' : '') +
       '<p class="hint">Додати своє слово — на вкладці «Слова»; у контрольну воно потрапить з банку.</p>' +
       (b.error ? '<p class="t-msg" role="alert">' + esc(b.error) + '</p>' : '') +
       '<div class="btn-row"><button class="btn btn-primary" type="button" id="b-next1"' + (T.working ? ' disabled' : '') + '>Далі →</button>' +
@@ -691,7 +734,7 @@
       var note = !ok ? (cand ? cand.res.autoNote : w.autoNote) || 'Перевірте вручну' : '';
       return '<li class="bw' + (ok ? '' : ' bw-warn') + '"><span class="bw-mark" aria-hidden="true">' + (ok ? '✓' : '⚠') + '</span>' +
         '<span class="bw-main"><span class="pick-word">' + P.ui.wordFull(w) + '</span> ' +
-        '<small>' + esc(topicTitle(w.topic)) + (w.isException ? ' · виняток' : '') + (cand ? ' · нове' : '') +
+        '<small>' + esc(topicTitle(w.topic)) + (w.isException ? ' · виняток' : '') + (cand && cand.src !== 'text' ? ' · нове' : '') + ((cand && cand.src === 'text') || (b.reused || []).indexOf(id) >= 0 ? ' · з тексту' : '') +
         (note ? ' — ' + esc(note) : '') + '</small>' +
         (!ok ? '<button class="btn btn-milk btn-sm" type="button" data-bok="' + esc(id) + '">Правильно</button>' : '') + '</span>' +
         '<span class="bw-acts"><button class="icon-btn' + (pinned ? ' icon-on' : '') + '" type="button" data-bpin="' + i + ':' + esc(id) + '" aria-pressed="' + pinned +
@@ -779,6 +822,11 @@
       on('b-class', 'input', function () { b.className = $('b-class').value.trim(); });
       on('b-minutes', 'change', function () { b.minutes = parseInt($('b-minutes').value, 10) || 0; });
       on('b-wish', 'input', function () { b.wish = $('b-wish').value; });
+      on('b-text', 'input', function () {
+        b.text = $('b-text').value;
+        // Підказку про порожній текст прибираємо без перемальовування, щоб не втратити курсор.
+        if (b.error) { b.error = ''; var m = document.querySelector('.builder [role=alert]'); if (m) m.parentNode.removeChild(m); }
+      });
       on('b-aikey', 'input', function () { b.aiKey = $('b-aikey').value.trim(); });
       all('input[name="b-level"]').forEach(function (r) { r.addEventListener('change', function () { if (r.checked) b.level = r.value; }); });
       all('input[name="b-material"]').forEach(function (r) {
