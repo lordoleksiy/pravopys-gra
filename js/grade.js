@@ -25,14 +25,17 @@
     }, 0) / questions.length;
   }
 
+  /** Частка ймовірності вгадування, яку віднімає оцінка (ТЗ § 6): повна поправка надто сувора. */
+  var GUESS_WEIGHT = 0.5;
+
   /**
-   * Оцінка з поправкою на вгадування (ТЗ § 6):
-   * max(1, round(12 × (c − g·n) / (n − g·n))), round — до найближчого, .5 вгору.
+   * Оцінка з пом'якшеною поправкою на вгадування (ТЗ § 6), k = GUESS_WEIGHT:
+   * max(1, round(12 × (c − k·g·n) / (n − k·g·n))), round — до найближчого, .5 вгору.
    */
   function grade(correct, total, g) {
     if (!total) return 1;
     if (typeof g !== 'number' || !(g >= 0 && g < 1)) g = 0.5;
-    var base = g * total;
+    var base = GUESS_WEIGHT * g * total;
     var raw = 12 * (correct - base) / (total - base);
     // Округлення з допуском на похибку дробів (наприклад 8.4999999 → 8.5 → 9).
     return Math.max(1, Math.min(12, Math.floor(raw + 0.5 + 1e-9)));

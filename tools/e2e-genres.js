@@ -207,7 +207,7 @@ const lastPost = name => posts.filter(x => x.get(E('name')) === name).pop();
   await p2.waitForSelector('.cert'); await p2.waitForTimeout(500);
   let x = lastPost('Шевченко Ліна');
   // g = 1/3: 12 × (6 − 4) / (12 − 4) = 3
-  ok('«Знайди помилку» 6 з 12 → оцінка 3 (g = 1/3)', !!x && x.get(E('correct')) === '6' && x.get(E('score')) === '3', x && x.get(E('score')));
+  ok('«Знайди помилку» 6 з 12 → оцінка 5 (g = 1/3, поправка ½)', !!x && x.get(E('correct')) === '6' && x.get(E('score')) === '5', x && x.get(E('score')));
 
   await startTest(p2, 'q-type', 'Гнатюк Тарас');
   ok('контрольна вчителя в жанрі «Впиши літеру»', !!(await p2.$('#type-input')));
