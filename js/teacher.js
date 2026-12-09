@@ -10,7 +10,7 @@
 
   var esc = P.util.esc;
   var NOTHING = P.util.NOTHING;
-  var TABS = [['tests', 'Контрольні'], ['results', 'Результати'], ['words', 'Слова'], ['settings', 'Налаштування']];
+  var TABS = [['tests', 'Контрольні'], ['results', 'Результати'], ['classes', 'Класи'], ['words', 'Слова'], ['settings', 'Налаштування']];
   var DICTS = [['r2u.org.ua', 'https://r2u.org.ua/s?w='], ['goroh.pp.ua', 'https://goroh.pp.ua/Тлумачення/']];
 
   var savedTab = P.store.get('teacher.tab', 'tests');
@@ -34,6 +34,9 @@
     emojiPick: null,  // { list, loading, error, own } — пропозиції ШІ й своє емоджі
     selWords: {},     // id → true: слова, вибрані галочками для видалення
     delTopic: '',     // id власної теми, для якої показано підтвердження видалення
+    roster: null,     // список класів (ТЗ § 9.10): [{ className, order, lastName, firstName, key }]
+    rosterError: '',
+    classForm: null,  // імпорт класу: { orig, name, text, file, items: [{ name, ok, on }], error, reading }
     note: '',         // коротке повідомлення над вкладкою (збережено, перевірено…)
     working: ''       // дія, що триває (запис у Таблицю, автоперевірка)
   };
@@ -51,12 +54,12 @@
       document.head.appendChild(s);
     });
   }
-  function loaded() { return !!(P.google && P.qr && P.wordcheck && P.ai); }
+  function loaded() { return !!(P.google && P.qr && P.wordcheck && P.ai && P.classImport); }
   function loadLibs() {
     if (loaded()) return Promise.resolve();
     if (!libs) {
       libs = Promise.all([P.google ? null : loadScript('js/google.js'), P.qr ? null : loadScript('js/vendor/qrcode.js'),
-        P.wordcheck ? null : loadScript('js/wordcheck.js')])
+        P.wordcheck ? null : loadScript('js/wordcheck.js'), P.classImport ? null : loadScript('js/classimport.js')])
         .then(function () { return P.ai ? null : loadScript('js/ai.js'); })
         .catch(function (e) { libs = null; throw e; });
     }
@@ -202,7 +205,7 @@
     view.el = el; view.setScreen = setScreen;
     if (soft) {
       // Оновився контент (Таблиця): перемальовуємо, якщо вчитель не заповнює форму.
-      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.emojiFor && !T.delTopic && !T.working) draw();
+      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.classForm && !T.emojiFor && !T.delTopic && !T.working) draw();
       return;
     }
     draw();
@@ -280,7 +283,7 @@
     (T.results || []).forEach(function (r) {
       if (r.mode === 'test' || r.mode === 'ping') return;
       if (!r.attempt) { out.push(r); return; }
-      var k = normName(r.name) + '|' + (r.quiz || r.topic) + '|' + r.attempt;
+      var k = who(r).id + '|' + (r.quiz || r.topic) + '|' + r.attempt;
       if (!best[k] || better(r, best[k])) best[k] = r;
     });
     Object.keys(best).forEach(function (k) { out.push(best[k]); });
@@ -318,6 +321,7 @@
       case 'results': body = resultsHtml(); break;
       case 'words': body = T.wordForm ? wordFormHtml() : T.aiForm ? aiHtml() : wordsHtml(); break;
       case 'settings': body = settingsHtml(); break;
+      case 'classes': body = T.classForm ? classFormHtml() : classesHtml(); break;
       default: body = T.builder ? builderHtml() : testsHtml();
     }
     return stepsCard() + tabs + warn + note + '<div class="tab-body" role="tabpanel">' + body + '</div>';
@@ -354,7 +358,8 @@
     return '<section class="card tsec">' +
       '<h2>Посилання для учнів</h2>' +
       '<p class="hint">Надішліть його учням або покажіть QR. Учні грають без входу; телефон запамʼятає клас.</p>' +
-      '<label class="field"><span>Клас (необовʼязково)</span><input id="t-class" maxlength="12" placeholder="5-А" value="' + esc(className()) + '"></label>' +
+      '<label class="field"><span>Клас (необовʼязково)</span><input id="t-class" maxlength="12" placeholder="5-А" list="t-class-list" value="' + esc(className()) + '"></label>' +
+      '<datalist id="t-class-list">' + classNames().map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>' +
       linkBlock('main', link, 'Правопис-гра') +
       '</section>' +
       '<section class="card tsec"><div class="sec-head"><h2>Контрольні</h2>' +
@@ -671,6 +676,59 @@
 
   function normName(s) { return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
 
+  /* ---------- список класу в «Результатах» (ТЗ § 9.10) ---------- */
+
+  var byKeyCache = { src: null, map: {} };
+  function rosterByKey() {
+    if (byKeyCache.src !== T.roster) {
+      byKeyCache = { src: T.roster, map: {} };
+      (T.roster || []).forEach(function (e) { byKeyCache.map[e.key] = e; });
+    }
+    return byKeyCache.map;
+  }
+
+  function fullName(e) { return (e.lastName + ' ' + e.firstName).trim(); }
+
+  /** Учні класу в порядку журналу (nc — нормалізована назва класу). */
+  function rosterOf(nc) {
+    return (T.roster || []).filter(function (e) { return P.roster.normClass(e.className) === nc; })
+      .sort(function (a, b) { return a.order - b.order; });
+  }
+
+  /** Назви класів зі списками. */
+  function classNames() {
+    var seen = {}, out = [];
+    (T.roster || []).forEach(function (e) {
+      var nc = P.roster.normClass(e.className);
+      if (!seen[nc]) { seen[nc] = 1; out.push(e.className); }
+    });
+    return out.sort(function (a, b) { return a.localeCompare(b, 'uk'); });
+  }
+
+  /**
+   * Хто писав: учень зі списку класу за rosterKey, інакше імʼя як учень його ввів.
+   * offList — клас має список, а учня в ньому не знайдено («Я є в класі»).
+   */
+  function who(r) {
+    var e = r.rosterKey ? rosterByKey()[r.rosterKey] : null;
+    if (e) return { id: 'k:' + e.key, name: fullName(e), entry: e };
+    var nc = P.roster.normClass(r.className);
+    return { id: 'n:' + normName(r.name), name: prettyName(r.name), entry: null, offList: !!(nc && rosterOf(nc).length) };
+  }
+
+  function loadRoster() {
+    T.rosterError = '';
+    return P.google.readRoster(T.ws).then(function (list) {
+      T.roster = list;
+    }, function (e) {
+      if (fail(e)) return;
+      T.roster = T.roster || [];
+      T.rosterError = 'Не вдалося прочитати списки класів: ' + e.message;
+    }).then(function () {
+      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.classForm && !T.working) draw();
+    });
+  }
+
   /**
    * Код перевірки рахується від дати проходження, якої немає у Формі (вона
    * могла бути раніше за надсилання з outbox). Пробуємо дату запису й 31 день до неї.
@@ -697,16 +755,16 @@
   function filteredResults() {
     var f = T.filters;
     var rows = realResults().filter(function (r) {
-      return (!f.className || r.className === f.className) && (!f.quiz || r.quiz === f.quiz) &&
+      return (!f.className || P.roster.normClass(r.className) === f.className) && (!f.quiz || r.quiz === f.quiz) &&
         (!f.topic || String(r.topic || '').split(';').indexOf(f.topic) >= 0);
     });
     if (f.all) return rows;
     var first = {};
     rows.forEach(function (r) {
-      var k = normName(r.name) + '|' + (r.quiz || r.topic);
+      var k = who(r).id + '|' + (r.quiz || r.topic);
       if (!first[k] || String(r.createTime) < String(first[k].createTime)) first[k] = r;
     });
-    return rows.filter(function (r) { return first[normName(r.name) + '|' + (r.quiz || r.topic)] === r; });
+    return rows.filter(function (r) { return first[who(r).id + '|' + (r.quiz || r.topic)] === r; });
   }
 
   function resultsHtml() {
@@ -721,8 +779,10 @@
       return top + '<p class="empty">Результатів ще немає. Покажіть учням QR (вкладка «Контрольні») — результат кожної контрольної прийде сюди сам.</p>';
     }
     var classes = {}, quizzes = {}, topics = {};
+    classNames().forEach(function (c) { classes[P.roster.normClass(c)] = c; });
     rows.forEach(function (r) {
-      if (r.className) classes[r.className] = r.className;
+      var nc = P.roster.normClass(r.className);
+      if (nc && !classes[nc]) classes[nc] = r.className;
       if (r.quiz) quizzes[r.quiz] = whatOf(r);
       String(r.topic || '').split(';').forEach(function (t) { if (t) topics[t] = topicTitle(t); });
     });
@@ -748,7 +808,10 @@
       var code = v === null ? '—' : v ? '<span class="ok-mark" title="Код збігається (дата ' + esc(v) + ')">✓</span>'
         : '<span class="bad-mark" title="Код не збігається">✗</span>';
       // Оцінка й код — поруч з імʼям, щоб на телефоні їх було видно без прокрутки таблиці.
-      return '<tr><td>' + esc(r.name || '') + '</td><td class="num"><b>' + esc(r.score || '') + '</b></td>' +
+      var w = who(r);
+      var nameCell = esc(w.name) + (w.offList ? ' <span class="chip chip-warn" title="Учень натиснув «Я є в класі»">⚠ не зі списку</span>' : '');
+      return '<tr><td' + (w.entry && normName(w.name) !== normName(r.name) ? ' title="Учень увів: ' + esc(r.name) + '"' : '') + '>' +
+        nameCell + '</td><td class="num"><b>' + esc(r.score || '') + '</b></td>' +
         '<td class="num">' + code + '</td><td class="num">' + (r.correct ? esc(r.correct) + ' з ' + esc(r.total || '') : esc(r.total || '')) + '</td>' +
         '<td>' + stateOf(r) + '</td>' +
         '<td>' + esc(r.className || '') + '</td><td>' + esc(whatOf(r)) + '</td><td class="num">' + esc(r.attempt || '') + '</td>' +
@@ -775,16 +838,42 @@
   function gradeLines(rows) {
     var by = {};
     rows.slice().sort(function (a, b) { return String(a.createTime).localeCompare(String(b.createTime)); }).forEach(function (r) {
-      var k = normName(r.name);
-      if (!k || !r.score) return;
-      (by[k] = by[k] || { name: prettyName(r.name), scores: [] }).scores.push(r.score);
+      var w = who(r);
+      if (w.id === 'n:' || !r.score) return;
+      (by[w.id] = by[w.id] || { id: w.id, name: w.name, entry: w.entry, scores: [] }).scores.push(r.score);
     });
     var list = Object.keys(by).map(function (k) { return by[k]; });
     list.sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
     return list;
   }
 
+  /**
+   * Клас зі списком у фільтрі: оцінки в порядку журналу, порожньо — хто не писав (вставляється
+   * одним стовпцем). Повертає { text, count, missing: [імена], off: [імена не зі списку] } або null.
+   */
+  function journalCopy(rows) {
+    var list = T.filters.className ? rosterOf(T.filters.className) : [];
+    if (!list.length) return null;
+    var by = {};
+    var off = [];
+    gradeLines(rows).forEach(function (x) { if (x.entry) by[x.entry.key] = x; else off.push(x.name); });
+    return {
+      text: list.map(function (e) { return by[e.key] ? by[e.key].scores.join('\t') : ''; }).join('\n'),
+      count: list.length,
+      missing: list.filter(function (e) { return !by[e.key]; }).map(fullName),
+      off: off
+    };
+  }
+
   function gradesHtml(rows) {
+    var j = journalCopy(rows);
+    if (j) {
+      return '<div class="btn-row res-copy"><button class="btn btn-primary" type="button" id="r-copy">Скопіювати оцінки (' + j.count + ')</button>' +
+        '<span class="hint" id="r-copy-out" role="status"></span></div>' +
+        '<p class="hint">Лише оцінки, у порядку списку класу — вставте в стовпець журналу.</p>' +
+        (j.missing.length ? '<p class="t-small not-written"><b>Не писали (' + j.missing.length + '):</b> ' + j.missing.map(esc).join(', ') + '</p>' : '') +
+        (j.off.length ? '<p class="t-small">⚠ Не зі списку, не скопійовано: ' + j.off.map(esc).join(', ') + '</p>' : '');
+    }
     var list = gradeLines(rows);
     if (!list.length) return '';
     var many = list.some(function (x) { return x.scores.length > 1; });
@@ -871,7 +960,8 @@
   function bindResults() {
     on('t-reload', 'click', loadResults);
     on('r-copy', 'click', function () {
-      var text = gradeLines(filteredResults()).map(function (x) { return x.name + '\t' + x.scores.join('\t'); }).join('\n');
+      var rows = filteredResults(), j = journalCopy(rows);
+      var text = j ? j.text : gradeLines(rows).map(function (x) { return x.name + '\t' + x.scores.join('\t'); }).join('\n');
       copyText(text, $('r-copy-out'));
     });
     on('f-class', 'change', function () { T.filters.className = $('f-class').value; draw(); });
@@ -879,6 +969,164 @@
     on('f-topic', 'change', function () { T.filters.topic = $('f-topic').value; draw(); });
     all('[data-attempts]').forEach(function (b) {
       b.addEventListener('click', function () { T.filters.all = b.getAttribute('data-attempts') === 'all'; draw(); });
+    });
+  }
+
+  /* ---------- вкладка «Класи» (ТЗ § 9.10) ---------- */
+
+  function classesHtml() {
+    if (!T.roster) return '<p class="hint">Завантаження…</p>';
+    var list = classNames().map(function (c) {
+      var n = rosterOf(P.roster.normClass(c)).length;
+      return '<li class="test-item card"><div class="test-head"><b>' + esc(c) + '</b><small>' + n + ' ' +
+        P.ui.plural(n, 'учень', 'учні', 'учнів') + '</small></div>' +
+        '<div class="btn-row btn-row-sm"><button class="btn btn-milk" type="button" data-edit-class="' + esc(c) + '">Змінити</button>' +
+        '<button class="btn btn-milk btn-danger" type="button" data-del-class="' + esc(c) + '">Видалити</button></div></li>';
+    }).join('');
+    return '<section class="card tsec"><div class="sec-head"><h2>Класи</h2>' +
+      '<button class="btn btn-primary" type="button" id="c-new">Імпортувати клас</button></div>' +
+      (T.rosterError ? '<p class="t-msg" role="alert">' + esc(T.rosterError) + '</p>' : '') +
+      '<p class="hint">Учні пишуть контрольну лише під іменем зі списку, а оцінки копіюються в порядку журналу. Імена бачите лише ви.</p>' +
+      (list ? '<ul class="test-list">' + list + '</ul>' : '<p class="empty">Класів ще немає.</p>') + '</section>';
+  }
+
+  function bindClasses() {
+    on('c-new', 'click', function () { openClassForm(''); });
+    all('[data-edit-class]').forEach(function (b) {
+      b.addEventListener('click', function () { openClassForm(b.getAttribute('data-edit-class')); });
+    });
+    all('[data-del-class]').forEach(function (b) {
+      b.addEventListener('click', function () { deleteClass(b.getAttribute('data-del-class')); });
+    });
+  }
+
+  function openClassForm(cls) {
+    var items = cls ? rosterOf(P.roster.normClass(cls)).map(function (e) { return { name: fullName(e), ok: true, on: true }; }) : [];
+    T.classForm = { orig: cls, name: cls || className(), text: '', file: '', items: items, error: '', reading: false };
+    T.note = '';
+    draw();
+  }
+
+  function classRowsHtml() {
+    var f = T.classForm;
+    if (f.reading) return '<p class="hint">Читаємо файл…</p>';
+    if (!f.items.length) return '';
+    var bad = f.items.some(function (x) { return !x.ok; });
+    return (bad ? '<p class="hint">Підсвічені рядки не схожі на імʼя — виправте або зніміть галочку.</p>' : '') +
+      '<ol class="roster-list">' + f.items.map(function (x, i) {
+        return '<li class="roster-row' + (x.ok ? '' : ' roster-bad') + '"><input type="checkbox" data-ci="' + i + '"' + (x.on ? ' checked' : '') +
+          ' aria-label="Зберегти рядок ' + (i + 1) + '"><input class="roster-name" data-cn="' + i + '" value="' + esc(x.name) + '" aria-label="Учень ' + (i + 1) + '"></li>';
+      }).join('') + '</ol>';
+  }
+
+  function classCount() { return T.classForm.items.filter(function (x) { return x.on && x.name.trim(); }).length; }
+  function saveLabel() { return 'Зберегти клас (' + classCount() + ')'; }
+  function showCount() { var b = $('c-save'); if (b) b.textContent = saveLabel(); }
+
+  function classFormHtml() {
+    var f = T.classForm;
+    return '<section class="card tsec"><h2>' + (f.orig ? 'Клас ' + esc(f.orig) : 'Імпорт класу') + '</h2>' +
+      '<label class="field"><span>Клас</span><input id="c-name" maxlength="12" placeholder="5-А" value="' + esc(f.name) + '"></label>' +
+      '<label class="field"><span>Список учнів або журнал з оцінками</span><textarea id="c-text" rows="5" ' +
+      'placeholder="Вставте з Excel, Word, Google Таблиць чи електронного журналу">' + esc(f.text) + '</textarea></label>' +
+      '<label class="field"><span>або файл .xlsx, .docx, .csv, .txt</span><input type="file" id="c-file" accept=".xlsx,.docx,.csv,.txt,.xls,.doc"></label>' +
+      '<p class="hint">Оцінки не зберігаються — лише порядок учнів.' + (f.orig ? ' Новий список замінить поточний.' : '') + '</p>' +
+      '<div id="c-rows">' + classRowsHtml() + '</div>' +
+      '<p class="t-msg" id="c-error" role="alert"' + (f.error ? '' : ' hidden') + '>' + esc(f.error) + '</p>' +
+      '<div class="btn-row"><button class="btn btn-primary" type="button" id="c-save">' + saveLabel() + '</button>' +
+      '<button class="btn btn-milk" type="button" id="c-cancel">Скасувати</button></div></section>';
+  }
+
+  /** Перемальовує лише список учнів, щоб не збивати введення в полі. */
+  function drawClassRows() {
+    var box = $('c-rows');
+    if (!box) return;
+    box.innerHTML = classRowsHtml();
+    showCount();
+    bindClassRows();
+  }
+
+  function classError(msg) {
+    T.classForm.error = msg;
+    var el = $('c-error');
+    if (el) { el.textContent = msg; el.hidden = !msg; }
+  }
+
+  function bindClassRows() {
+    all('[data-ci]').forEach(function (c) {
+      c.addEventListener('change', function () { T.classForm.items[+c.getAttribute('data-ci')].on = c.checked; showCount(); });
+    });
+    all('[data-cn]').forEach(function (c) {
+      c.addEventListener('input', function () { T.classForm.items[+c.getAttribute('data-cn')].name = c.value; showCount(); });
+    });
+  }
+
+  function setItems(list) {
+    T.classForm.items = list.map(function (x) { return { name: x.name, ok: x.ok, on: x.ok }; });
+    classError(list.length ? '' : 'Не знайшли жодного імені. Перевірте, що у списку є прізвища та імена.');
+    drawClassRows();
+  }
+
+  function bindClassForm() {
+    var f = T.classForm;
+    on('c-name', 'input', function () { f.name = $('c-name').value; });
+    on('c-text', 'input', function () {
+      f.text = $('c-text').value;
+      if (f.text.trim()) setItems(P.classImport.extract(P.classImport.fromText(f.text)));
+    });
+    on('c-file', 'change', function () {
+      var file = $('c-file').files[0];
+      if (!file) return;
+      f.reading = true;
+      classError('');
+      drawClassRows();
+      P.classImport.readFile(file).then(function (rows) {
+        f.reading = false;
+        setItems(P.classImport.extract(rows));
+      }, function (e) {
+        f.reading = false;
+        drawClassRows();
+        classError(e.message || String(e));
+      });
+    });
+    on('c-cancel', 'click', function () { T.classForm = null; draw(); });
+    on('c-save', 'click', saveClassForm);
+    bindClassRows();
+  }
+
+  function saveClassForm() {
+    var f = T.classForm, cls = f.name.trim();
+    var names = f.items.filter(function (x) { return x.on; }).map(function (x) { return P.classImport.tidy(x.name); })
+      .filter(function (n) { return P.roster.nameWords(n).length; });
+    if (!P.roster.normClass(cls)) { classError('Вкажіть клас, як у посиланні для учнів (наприклад, 5-А).'); return; }
+    if (!names.length) { classError('Немає жодного учня з галочкою.'); return; }
+    var other = f.orig && P.roster.normClass(f.orig) !== P.roster.normClass(cls) ? f.orig : '';
+    act('Зберігаємо клас ' + cls + '…', function () {
+      return Promise.all(names.map(function (n) { return P.roster.key(T.ws.contentId, cls, n); })).then(function (keys) {
+        if (keys.some(function (k) { return !k; })) throw new Error('Браузер не підтримує шифрування SHA-256. Оновіть браузер.');
+        var students = names.map(function (n, i) {
+          var w = n.split(' ');
+          return { lastName: w[0], firstName: w.slice(1).join(' '), key: keys[i] };
+        });
+        return P.google.saveClass(T.ws, cls, students);
+      }).then(function (full) {
+        return other ? P.google.saveClass(T.ws, other, []) : full;
+      }).then(function (full) {
+        T.roster = full;
+        T.classForm = null;
+        // Поле «Відбиток імені» у Формі — щоб результати учнів зіставлялися зі списком.
+        return P.google.upgradeForm(T.ws).then(function (ns) { if (ns) T.ws.settings = ns; }, function () {});
+      }).then(function () { return '✓ Клас ' + cls + ' збережено: ' + names.length + ' ' + P.ui.plural(names.length, 'учень', 'учні', 'учнів') + '.'; });
+    });
+  }
+
+  function deleteClass(cls) {
+    if (!window.confirm('Видалити список класу ' + cls + '? Результати учнів лишаться.')) return;
+    act('Видаляємо клас ' + cls + '…', function () {
+      return P.google.saveClass(T.ws, cls, []).then(function (full) {
+        T.roster = full;
+        return '✓ Клас ' + cls + ' видалено.';
+      });
     });
   }
 
@@ -1698,6 +1946,7 @@
       useWorkspace();
       draw();
       loadResults();
+      loadRoster();
     }, function (e) {
       T.checking = false;
       if (fail(e)) return;
@@ -1741,6 +1990,7 @@
         T.phase = 'ready';
         useWorkspace();
         loadResults();
+        loadRoster();
       } else {
         T.phase = 'empty';
       }
@@ -1755,6 +2005,7 @@
     P.google.signOut().then(function () {
       ['teacher.tab', 'teacher.className'].forEach(function (k) { P.store.remove(k); });
       T.ws = null; T.user = null; T.results = null; T.steps = {}; T.stepsError = ''; T.tab = 'tests';
+      T.roster = null; T.rosterError = ''; T.classForm = null;
       T.builder = null; T.wordForm = null; T.aiForm = null; T.note = '';
       T.emojiFor = ''; T.emojiPick = null; T.selWords = {}; T.delTopic = '';
       toLogin('Ви вийшли. Файли лишились у Google Диску.');
@@ -1781,6 +2032,7 @@
     else if (T.tab === 'results') { bindResults(); if (!T.results && !T.resultsLoading && !T.resultsError) loadResults(); }
     else if (T.tab === 'words') { if (T.wordForm) bindWordForm(); else if (T.aiForm) bindAi(); else bindWords(); }
     else if (T.tab === 'settings') bindSettings();
+    else if (T.tab === 'classes') { if (T.classForm) bindClassForm(); else bindClasses(); }
   }
 
   /* ---------- вхід у маршрут ---------- */

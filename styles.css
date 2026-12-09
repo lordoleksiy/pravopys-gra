@@ -156,6 +156,8 @@ small { color: var(--ink2); }
 
 /* ---------- кнопки ---------- */
 
+[hidden] { display: none !important; }
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -387,7 +389,7 @@ a.chip-para:hover { text-decoration: underline; }
 .form { margin-top: 8px; }
 .form-title { font-size: 26px; font-weight: 800; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-weight: 600; font-size: 15px; }
-.field input, .field select {
+.field input, .field select, .field textarea {
   font: 600 18px var(--font);
   color: var(--ink);
   background: #fff;
@@ -925,3 +927,11 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
 .time-fill { display: block; height: 100%; background: var(--tc); transition: width 250ms linear; }
 .speed-score { text-align: center; font-size: 20px; padding: 0 16px 4px; margin: 0; }
 .speed-score b { display: block; font-size: 72px; line-height: 1; }
+
+/* список класу (ТЗ § 9.10) */
+.roster-list { margin: 8px 0; padding-left: 2.2em; display: grid; gap: 6px; }
+.roster-row { display: flex; align-items: center; gap: 8px; }
+.roster-row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+.roster-name { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: var(--line); border-radius: var(--r-field); background: #fff; }
+.roster-bad .roster-name { background: #FFE9C7; border-color: var(--orange); }
+.not-written { margin: 6px 0; }

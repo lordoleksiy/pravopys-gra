@@ -25,7 +25,8 @@
   var NAMES = {
     folder: 'Правопис-гра',
     content: 'Правопис-гра — контент',
-    results: 'Правопис-гра — результати'
+    results: 'Правопис-гра — результати',
+    roster: 'Правопис-гра — Класи'
   };
   // Поля Форми результатів (ТЗ § 9.3): ключ → назва питання.
   // Поля зі старих Форм (room, team) лишаються у Формі, але гра їх не заповнює.
@@ -34,11 +35,13 @@
     ['attempt', 'Спроба'], ['score', 'Оцінка'], ['correct', 'Правильних'], ['total', 'Усього слів'],
     ['mistakes', 'Помилки'], ['check', 'Код перевірки'], ['version', 'Версія контенту'],
     ['words', 'Слова контрольної'], ['status', 'Стан'], ['leaves', 'Виходів зі сторінки'],
+    ['rosterKey', 'Відбиток імені зі списку класу'],
     ['room', 'Код кімнати'], ['team', 'Команда']
   ];
   var LEGACY_FIELDS = { room: 1, team: 1 };
   var FIELD_DESC = 'Поле гри: ';           // опис питання = «Поле гри: name» — так поле знаходиться, навіть якщо назву змінили
-  var SHEET_TABS = ['topics', 'rules', 'words', 'tests', 'Інструкція', 'settings'];
+  var SHEET_TABS = ['topics', 'rules', 'words', 'tests', 'Інструкція', 'settings', 'roster'];
+  var HIDDEN_TABS = { settings: 1, roster: 1 };
 
   /* ---------- вхід ---------- */
 
@@ -336,7 +339,7 @@
       var add = SHEET_TABS.filter(function (t) { return !have[t]; });
       var extra = (ss.sheets || []).filter(function (s) { return SHEET_TABS.indexOf(s.properties.title) < 0; });
       var p = add.length ? api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: add.map(function (t) {
-        return { addSheet: { properties: { title: t, hidden: t === 'settings' } } };
+        return { addSheet: { properties: { title: t, hidden: !!HIDDEN_TABS[t] } } };
       }) }).then(function () { return sheetsMeta(id); }) : Promise.resolve(ss);
       return p.then(function (s2) {
         var gid = {}, prot = 0;
@@ -363,7 +366,9 @@
         reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], gridProperties: { frozenRowCount: 1 } },
           fields: 'gridProperties.frozenRowCount' } });
       });
-      reqs.push({ updateSheetProperties: { properties: { sheetId: gid.settings, hidden: true }, fields: 'hidden' } });
+      Object.keys(HIDDEN_TABS).forEach(function (t) {
+        reqs.push({ updateSheetProperties: { properties: { sheetId: gid[t], hidden: true }, fields: 'hidden' } });
+      });
       // Випадаючі списки (ТЗ § 9.1): topic (вбудовані + власні), color, TRUE/FALSE. Нестрогі — лише підказка.
       var F = P.content.FIELDS;
       var builtinTopics = ((P.bundled && P.bundled.topics) || []).map(function (t) { return t.id; });
@@ -631,6 +636,71 @@
     }).then(function () { return res; });
   }
 
+  /* ---------- список класу (ТЗ § 9.10) ---------- */
+
+  var ROSTER_HEAD = ['className', 'order', 'lastName', 'firstName', 'key'];
+
+  /** Закрита Таблиця «Класи» (без permissions.create — бачить лише вчитель). Повертає id або ''. */
+  function rosterSheet(ws, create) {
+    return byRole('roster').then(function (f) {
+      if (f.length) return f[0].id;
+      return untagged(NAMES.roster, MIME.sheet).then(function (u) {
+        if (u.length) return tag(u[0].id, 'roster', ws.folderId).then(function () { return u[0].id; });
+        if (!create) return '';
+        return api('POST', SHEETS, { properties: { title: NAMES.roster, locale: 'uk_UA' }, sheets: [{ properties: { title: 'classes' } }] })
+          .then(function (r) { return tag(r.spreadsheetId, 'roster', ws.folderId).then(function () { return r.spreadsheetId; }); });
+      });
+    });
+  }
+
+  function rosterList(data) {
+    var h = data.header.map(function (x) { return x.toLowerCase(); });
+    return data.rows.map(function (r) {
+      var o = {};
+      ROSTER_HEAD.forEach(function (f) { var i = h.indexOf(f.toLowerCase()); o[f] = i >= 0 ? String(r[i] || '').trim() : ''; });
+      o.order = parseInt(o.order, 10) || 0;
+      return o;
+    }).filter(function (o) { return o.className && o.key; });
+  }
+
+  /** Усі учні всіх класів: [{ className, order, lastName, firstName, key }]. */
+  function readRoster(ws) {
+    return rosterSheet(ws, false).then(function (id) {
+      return id ? readTab(id, 'classes').then(rosterList) : [];
+    });
+  }
+
+  /**
+   * Замінює список класу cls (students = [{ lastName, firstName, key }]; [] — видалити клас)
+   * у закритій Таблиці «Класи» і відбитки в прихованому листі roster відкритої Таблиці.
+   * Повертає новий повний список.
+   */
+  function saveClass(ws, cls, students) {
+    var nc = P.roster.normClass(cls), sheetId = '';
+    return rosterSheet(ws, true).then(function (id) {
+      sheetId = id;
+      return readTab(id, 'classes').catch(function () { return { header: [], rows: [] }; });
+    }).then(function (data) {
+      var full = rosterList(data).filter(function (o) { return P.roster.normClass(o.className) !== nc; })
+        .concat(students.map(function (s, i) {
+          return { className: cls, order: i + 1, lastName: s.lastName, firstName: s.firstName, key: s.key };
+        }));
+      var rows = [ROSTER_HEAD].concat(full.map(function (o) { return ROSTER_HEAD.map(function (f) { return String(o[f]); }); }));
+      return api('POST', SHEETS + '/' + sheetId + '/values:batchClear', { ranges: ['classes'] }).then(function () {
+        return api('PUT', SHEETS + '/' + sheetId + '/values/' + q('classes!A1') + '?valueInputOption=RAW',
+          { range: 'classes!A1', majorDimension: 'ROWS', values: rows });
+      }).then(function () {
+        return ensureTabs(ws.contentId);
+      }).then(function () {
+        return api('POST', SHEETS + '/' + ws.contentId + '/values:batchClear', { ranges: ['roster'] });
+      }).then(function () {
+        var pub = [['className', 'key']].concat(full.map(function (o) { return [o.className, o.key]; }));
+        return api('PUT', SHEETS + '/' + ws.contentId + '/values/' + q('roster!A1') + '?valueInputOption=RAW',
+          { range: 'roster!A1', majorDimension: 'ROWS', values: pub });
+      }).then(function () { return full; });
+    });
+  }
+
   /* ---------- Форма результатів ---------- */
 
   function fieldKeyOf(item) {
@@ -791,7 +861,7 @@
           if (opts.create === false) throw new Error('Таблицю не знайдено. Натисніть «Підключити Google Диск».');
           return api('POST', SHEETS, {
             properties: { title: NAMES.content, locale: 'uk_UA' },
-            sheets: SHEET_TABS.map(function (t) { return { properties: { title: t, hidden: t === 'settings' } }; })
+            sheets: SHEET_TABS.map(function (t) { return { properties: { title: t, hidden: !!HIDDEN_TABS[t] } }; })
           }).then(function (r) {
             ws.contentId = r.spreadsheetId;
             created = true;
@@ -922,6 +992,8 @@
     deleteByIds: deleteByIds,
     cleanupBundled: cleanupBundled,
     responses: responses,
+    readRoster: readRoster,
+    saveClass: saveClass,
     sheetUrl: function (id) { return 'https://docs.google.com/spreadsheets/d/' + id + '/edit'; },
     formEditUrl: function (id) { return 'https://docs.google.com/forms/d/' + id + '/edit'; },
     folderUrl: function (id) { return 'https://drive.google.com/drive/folders/' + id; }

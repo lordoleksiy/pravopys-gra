@@ -117,7 +117,7 @@ const posts = [];
   ok('фільтр теми звужує «Помилки класу»', (await page.$$('.cm-list li')).length === 1);
 
   ok('у стару Форму тихо додано поле «Слова контрольної», settings оновлено',
-    formPatched === 3 && !!settingsWritten && settingsWritten.some(x => x[0] === 'entry.words' && x[1] === 'entry.13'), 'patched=' + formPatched);
+    formPatched === 4 && !!settingsWritten && settingsWritten.some(x => x[0] === 'entry.words' && x[1] === 'entry.13'), 'patched=' + formPatched);
 
   // конструктор: «Усі теми — підсумкова»
   await page.click('[data-tab=tests]');
