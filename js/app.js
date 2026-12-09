@@ -1,7 +1,7 @@
 /*
  * app.js — спільні UI-помічники, hash-роутинг, головна, ініціалізація.
  * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic
- *           #/test/:id  #/result  #/collection  #/lesson  #/teacher
+ *           #/test/:id  #/result  #/collection  #/teacher
  */
 (function (P) {
   'use strict';
@@ -181,8 +181,7 @@
       onboarding +
       '<section class="tiles" aria-label="Теми">' + tiles + '</section>' +
       '<nav class="home-actions" aria-label="Інше">' +
-      '<a class="btn btn-milk" href="#/collection">Колекція</a>' +
-      '<a class="btn btn-milk" href="#/lesson">Урок</a></nav>' +
+      '<a class="btn btn-milk" href="#/collection">Колекція</a></nav>' +
       (weakN ? '<p class="fix-link"><a href="#/play/fix/all">Виправ помилки: ' + weakN + ' ' +
         plural(weakN, 'слово', 'слова', 'слів') + ' →</a></p>' : '') +
       '<p class="teacher-link"><a href="#/teacher">Для вчителя →</a></p>' +
@@ -254,10 +253,6 @@
         case 'result': P.game.renderResult(app, setScreen); break;
         case 'collection': P.reference.renderCollection(app, setScreen); break;
         case 'teacher': P.teacher.render(app, setScreen); break;
-        case 'lesson':
-          renderStub('Урок', 'Урок на проекторі для двох команд зʼявиться на наступному етапі. ' +
-            'Поки що можна грати в тренування й контрольну з головної.');
-          break;
         default:
           location.replace('#/');
       }
