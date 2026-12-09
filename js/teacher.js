@@ -338,7 +338,7 @@
       var open = T.openTest === q.id;
       return '<li class="test-item card">' +
         '<div class="test-head"><b>' + esc(q.title) + '</b>' +
-        '<small>' + q.size + ' ' + P.ui.plural(q.size, 'слово', 'слова', 'слів') +
+        '<small>' + esc(P.game.GENRES[q.genre].title) + ' · ' + q.size + ' ' + P.ui.plural(q.size, 'слово', 'слова', 'слів') +
         (q.wordIds.length > q.size ? ' з ' + q.wordIds.length + ' вибраних, у кожного свої' : q.wordIds.length ? ' (вибрані)' :
           ', ' + q.topics.map(topicTitle).map(esc).join(', ')) +
         (q.createdAt ? ' · ' + esc(q.createdAt) : '') + (n != null ? ' · результатів: ' + n : '') + '</small>' +
@@ -507,10 +507,10 @@
     var topics = P.content.topics();
     T.builder = q ? {
       id: copy ? '' : q.id, title: copy ? q.title + ' (копія)' : q.title, topics: q.topics.slice(),
-      size: q.size, mode: !q.wordIds.length ? 'random' : q.wordIds.length > q.size ? 'list' : 'same',
+      size: q.size, genre: q.genre || 'choose', mode: !q.wordIds.length ? 'random' : q.wordIds.length > q.size ? 'list' : 'same',
       wordIds: q.wordIds.slice(), className: q.className, autoTitle: false, error: ''
     } : {
-      id: '', title: '', topics: topics.length ? [topics[0].id] : [], size: P.content.cfg().quizSize,
+      id: '', title: '', topics: topics.length ? [topics[0].id] : [], size: P.content.cfg().quizSize, genre: 'choose',
       mode: 'random', wordIds: [], className: className(), autoTitle: true, error: ''
     };
     if (T.builder.autoTitle) T.builder.title = defaultTitle(T.builder.topics);
@@ -561,6 +561,10 @@
       '<label class="field"><span>Назва</span><input id="b-title" maxlength="80" value="' + esc(b.title) + '"></label>' +
       '<fieldset class="field"><legend>Теми</legend><div class="tchips">' + chips + '</div>' +
       '<button class="link-btn" type="button" id="b-alltopics">Усі теми — підсумкова контрольна</button></fieldset>' +
+      '<fieldset class="field"><legend>Жанр</legend>' + P.game.QUIZ_GENRES.map(function (g) {
+        return '<label class="radio"><input type="radio" name="b-genre" value="' + g + '"' + (b.genre === g ? ' checked' : '') + '> ' +
+          P.game.GENRES[g].title + ' <small>— ' + P.game.GENRES[g].hint + '</small></label>';
+      }).join('') + '</fieldset>' +
       (b.mode === 'same' ? '' : '<label class="field"><span>Кількість слів (6–30)</span><input id="b-size" type="number" min="6" max="30" value="' + b.size + '"></label>') +
       '<fieldset class="field"><legend>Слова</legend>' +
       radio('random', 'випадково з тем для кожного учня') +
@@ -590,6 +594,9 @@
         if (b.autoTitle) b.title = defaultTitle(b.topics);
         draw();
       });
+    });
+    all('input[name="b-genre"]').forEach(function (r) {
+      r.addEventListener('change', function () { if (r.checked) b.genre = r.value; });
     });
     all('input[name="b-mode"]').forEach(function (r) {
       r.addEventListener('change', function () {
@@ -641,7 +648,7 @@
     var id = b.id || P.util.newId('tests');
     var row = {
       id: id, title: b.title, topics: b.topics.join(';'), wordIds: b.mode === 'random' ? '' : b.wordIds.join(';'),
-      size: String(b.mode === 'same' ? b.wordIds.length : b.size), className: b.className || '', example: 'FALSE'
+      size: String(b.mode === 'same' ? b.wordIds.length : b.size), genre: b.genre || 'choose', className: b.className || '', example: 'FALSE'
     };
     var editing = !!b.id;
     if (!editing) row.createdAt = today();
@@ -650,7 +657,7 @@
       return w.then(function () {
         return refreshUntil(function () {
           var q = P.content.test(id);
-          return q && q.title === row.title && q.wordIds.join(';') === row.wordIds && String(q.size) === row.size;
+          return q && q.title === row.title && q.wordIds.join(';') === row.wordIds && String(q.size) === row.size && q.genre === row.genre;
         });
       }).then(function () {
         T.builder = null;

@@ -12,8 +12,13 @@
     { min: 10, max: 12, name: 'Високий', msg: 'Чудово!' }
   ];
 
-  /** g — середня ймовірність вгадати: середнє (1 / кількість варіантів) по словах. */
-  function guessRate(words) {
+  /**
+   * g — середня ймовірність вгадати (ТЗ § 6): «Обери правильно» — середнє (1 / кількість варіантів) по словах,
+   * «Знайди помилку» — 1/3, «Впиши літеру» — 0.
+   */
+  function guessRate(words, genre) {
+    if (genre === 'spot') return 1 / 3;
+    if (genre === 'type') return 0;
     if (!words || !words.length) return 0.5;
     return words.reduce(function (s, w) { return s + 1 / Math.max(2, (w.options || []).length || 2); }, 0) / words.length;
   }

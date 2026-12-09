@@ -1,6 +1,6 @@
 /*
  * app.js — спільні UI-помічники, hash-роутинг, головна, ініціалізація.
- * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic
+ * Маршрути: #/  #/c/:workspace?k=5-А&t=<id контрольної>  #/topic/:id  #/play/:mode/:topic[/:genre]
  *           #/test/:id  #/result  #/collection  #/teacher
  */
 (function (P) {
@@ -252,7 +252,7 @@
         case '': renderHome(); break;
         case 'c': openClassLink(parts[1], query); break;
         case 'topic': P.reference.renderTopic(app, parts[1], setScreen); break;
-        case 'play': P.game.start(app, parts[1], parts[2], setScreen); break;
+        case 'play': P.game.start(app, parts[1], parts[2], setScreen, parts[3]); break;
         case 'test': P.game.startTest(app, parts[1], setScreen); break;
         case 'result': P.game.renderResult(app, setScreen); break;
         case 'collection': P.reference.renderCollection(app, setScreen); break;

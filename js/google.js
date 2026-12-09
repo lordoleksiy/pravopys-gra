@@ -274,7 +274,7 @@
     words: [{ id: 'w-zrazok', topic: 'apostrophe', display: 'сім_я', options: 'ʼ | — | ь', answer: 'ʼ', full: 'сімʼя',
       ruleId: 'apostrophe-labial', paragraph: '§ 7', isException: false,
       explanation: 'Після губного м перед я пишемо апостроф.', emoji: '👨‍👩‍👧', autoCheck: '', autoNote: '', verified: false, verifiedAt: '', example: true }],
-    tests: [{ id: 'q-zrazok', title: 'Апостроф (зразок)', topics: 'apostrophe', wordIds: '', size: '12', className: '5-А',
+    tests: [{ id: 'q-zrazok', title: 'Апостроф (зразок)', topics: 'apostrophe', wordIds: '', size: '12', genre: 'choose', className: '5-А',
       createdAt: '', example: true }]
   };
 
@@ -303,6 +303,7 @@
       ['• Апостроф — лише ʼ (U+02BC). Символи \' і ’ сайт замінить сам, але покаже попередження.'],
       ['• У display рівно один «_»; варіанти в options — через «|»; «—» означає «нічого не писати».'],
       ['• color теми — одна з назв: blue, green, orange, violet, red, teal.'],
+      ['• genre контрольної: choose — «Обери правильно», spot — «Знайди помилку», type — «Впиши літеру».'],
       ['• До контрольної потрапляють лише слова з autoCheck = ok або verified = TRUE.'],
       ['• Рядок заголовків і лист settings не змінюйте: settings заповнює кабінет («Перевірити все» відновить його).']
     ];
@@ -370,6 +371,7 @@
       reqs.push({ setDataValidation: { range: gridCol(gid.rules, F.rules.indexOf('topic')), rule: listRule(builtinTopics.concat(['(власна тема — id з листа topics)'])) } });
       reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf('topic')), rule: listRule(builtinTopics.concat(['(власна тема — id з листа topics)'])) } });
       reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf('autoCheck')), rule: listRule(['ok', 'manual']) } });
+      reqs.push({ setDataValidation: { range: gridCol(gid.tests, F.tests.indexOf('genre')), rule: listRule(['choose', 'spot', 'type']) } });
       ['isException', 'verified', 'example'].forEach(function (f) {
         reqs.push({ setDataValidation: { range: gridCol(gid.words, F.words.indexOf(f)), rule: listRule(['TRUE', 'FALSE']) } });
       });

@@ -337,7 +337,7 @@ a.chip-para:hover { text-decoration: underline; }
 .ex-why { flex: 1 1 100%; color: var(--ink2); font-size: 15px; order: 3; }
 .ex .chip { order: 2; }
 
-.dock-space { height: 110px; }
+.dock-space { height: 210px; }
 .dock {
   position: fixed;
   left: 0; right: 0; bottom: 0;
@@ -897,3 +897,31 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
   padding: 16px; background: rgba(32, 35, 33, .45); }
 .quit { max-width: 360px; box-shadow: var(--shadow); }
 .quit p { margin: 0 0 14px; font-size: 17px; }
+
+/* ---------- жанри (ТЗ § 4.1) ---------- */
+
+.genres { display: flex; flex-wrap: wrap; gap: 6px; max-width: 608px; margin: 0 auto 10px; }
+.genre {
+  flex: 1 1 auto; min-height: 40px; padding: 6px 10px;
+  border: var(--line); border-radius: 999px; background: var(--bg); color: var(--ink);
+  font: 700 15px/1.2 var(--font); cursor: pointer; touch-action: manipulation;
+}
+.genre-on { background: var(--ink); color: var(--bg); }
+.genre-prompt { position: relative; z-index: 1; margin: 28px 0 0; font-size: 18px; font-weight: 700; }
+
+.answers-spot { grid-template-columns: 1fr; }
+.btn-spot { min-height: 72px; font-size: clamp(28px, 9vw, 40px); font-weight: 600; letter-spacing: .04em; }
+
+.type-form { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0 8px; }
+.type-input {
+  width: 4.2em; padding: 6px 8px; text-align: center;
+  font: 800 40px/1.1 var(--font); color: var(--tc);
+  border: var(--line); border-radius: var(--r-field); background: #fff;
+}
+.type-keys { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.type-keys #type-apos { min-width: 64px; font-size: 32px; }
+
+.timebar { height: 12px; border: var(--line); border-radius: 999px; overflow: hidden; background: var(--bg); }
+.time-fill { display: block; height: 100%; background: var(--tc); transition: width 250ms linear; }
+.speed-score { text-align: center; font-size: 20px; padding: 0 16px 4px; margin: 0; }
+.speed-score b { display: block; font-size: 72px; line-height: 1; }
