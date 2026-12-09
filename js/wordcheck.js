@@ -53,6 +53,11 @@
     return String(s == null ? '' : s).replace(/['’]/g, APOS).trim().toLowerCase();
   }
 
+  /** Форма для словника: регістр зберігається — у темі «Велика буква» «Дніпро» й «дніпро» різні слова. */
+  function dictKey(s) {
+    return String(s == null ? '' : s).replace(/['’]/g, APOS).trim();
+  }
+
   function fill(display, opt) {
     return String(display).replace('_', opt === NOTHING ? '' : opt);
   }
@@ -278,7 +283,7 @@
     try {
       var seen = {}, uniq = [];
       (forms || []).forEach(function (f) {
-        f = normalize(f);
+        f = dictKey(f);
         if (f && !seen[f]) { seen[f] = true; uniq.push(f); }
       });
       var bs = batches(uniq), known = {}, chain = Promise.resolve();
@@ -324,10 +329,10 @@
         var w = it.w, res = { id: w.id, autoCheck: 'manual', autoNote: '', ruleId: it.rc.ruleId || w.ruleId || '', verdict: it.rc.verdict };
         if (it.st.length) { res.autoNote = it.st.join('; '); return res; }
         if (!d.ok) { res.autoNote = 'Немає зʼєднання зі словником — перевірте вручну'; return res; }
-        var f = formsOf(w), nk = normalize(f.right);
+        var f = formsOf(w), nk = dictKey(f.right);
         if (!d.known[nk]) { res.autoNote = 'Словник не знає слова «' + f.right + '»'; return res; }
         for (var i = 0; i < f.wrong.length; i++) {
-          if (d.known[normalize(f.wrong[i])]) {
+          if (d.known[dictKey(f.wrong[i])]) {
             res.autoNote = 'Варіант «' + f.wrong[i] + '» теж є в словнику — можливо, два правильні написання';
             return res;
           }

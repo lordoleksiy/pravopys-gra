@@ -946,6 +946,7 @@
     }).join('');
     return '<section class="card tsec"><div class="btn-row">' +
       '<button class="btn btn-primary" type="button" id="w-ai">Згенерувати з ШІ</button>' +
+      '<button class="btn btn-milk" type="button" id="w-ai-topic">Нова тема з ШІ</button>' +
       '<button class="btn btn-milk" type="button" id="w-add">Додати слово</button>' +
       '<button class="btn btn-milk" type="button" id="w-check"' + (own.length ? '' : ' disabled') + '>Перевірити всі</button>' +
       '<a class="btn btn-milk" href="' + esc(P.google.sheetUrl(T.ws.contentId)) + '" target="_blank" rel="noopener">Відкрити Таблицю</a></div>' +
@@ -997,7 +998,8 @@
     on('dt-yes', 'click', function () { deleteTopic(T.delTopic); });
     on('dt-no', 'click', function () { T.delTopic = ''; draw(); });
     on('w-add', 'click', function () { openWordForm(null); });
-    on('w-ai', 'click', openAi);
+    on('w-ai', 'click', function () { openAi(); });
+    on('w-ai-topic', 'click', function () { openAi('__new'); });
     on('w-check', 'click', checkAll);
     on('w-refresh', 'click', function () { act('Оновлюємо з Таблиці…', function () { return P.content.refresh(true).then(function () { return ''; }); }); });
     all('[data-edit-word]').forEach(function (b) {
@@ -1355,9 +1357,9 @@
 
   /* ---------- ШІ-помічник: генерація слів через OpenRouter ---------- */
 
-  function openAi() {
+  function openAi(topic) {
     var topics = P.content.topics();
-    T.aiForm = { topic: topics.length ? topics[0].id : '', count: 10, wish: '', key: '', items: null, error: '' };
+    T.aiForm = { topic: topic || (topics.length ? topics[0].id : ''), count: 10, wish: '', key: '', items: null, error: '', title: '', gen: null };
     T.note = '';
     draw();
   }
@@ -1372,33 +1374,38 @@
       '<span class="pick-word">' + word + '</span>' +
       '<small>' + esc(w.options.map(P.ui.optionLabel).join(' | ')) + (w.isException ? ' · виняток' : '') + ' · ' + esc(w.paragraph) + '</small>' +
       '<span class="chip' + (bad ? ' chip-warn' : '') + '">' + (it.invalid ? 'помилка формату' : bad ? 'перевірити вручну' : 'перевірено ✓') + '</span></label>' +
-      '<p class="word-note">' + esc(w.explanation) + (bad && r.autoNote ? ' <b>' + esc(r.autoNote) + '</b>' : '') + '</p></li>';
+      '<p class="word-note">' + esc(w.explanation) + (it.invalid ? ' <b>' + esc(it.invalid) + '</b>' : bad && r.autoNote ? ' <b>' + esc(r.autoNote) + '</b>' : '') + '</p></li>';
   }
 
   function aiHtml() {
     var a = T.aiForm, hasKey = !!P.ai.key();
     var topicOpts = P.content.topics().map(function (t) {
       return '<option value="' + esc(t.id) + '"' + (t.id === a.topic ? ' selected' : '') + '>' + esc(t.title) + '</option>';
-    }).join('');
+    }).join('') + '<option value="__new"' + (a.topic === '__new' ? ' selected' : '') + '>+ Нова тема з ШІ</option>';
+    var isNew = a.topic === '__new';
     var counts = [5, 10, 15, 20].map(function (n) {
       return '<option' + (n === a.count ? ' selected' : '') + '>' + n + '</option>';
     }).join('');
-    var picked = a.items ? a.items.filter(function (x) { return x.on; }).length : 0;
-    return '<section class="card tsec"><h2>Згенерувати слова з ШІ</h2>' +
+    var items = isNew ? (a.gen && a.gen.items) : a.items;
+    var picked = items ? items.filter(function (x) { return x.on; }).length : 0;
+    return '<section class="card tsec"><h2>' + (isNew ? 'Нова тема з ШІ' : 'Згенерувати слова з ШІ') + '</h2>' +
       (hasKey ? '' : '<label class="field"><span>Ключ OpenRouter</span>' +
         '<input id="ai-key" autocomplete="off" spellcheck="false" placeholder="sk-or-…" value="' + esc(a.key) + '"></label>' +
         '<p class="hint">Ключ створюється на <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. ' +
         'Він зберігається лише в цьому браузері; змінити чи видалити — у «Налаштуваннях».</p>') +
       '<div class="form-grid">' +
       '<label class="field"><span>Тема</span><select id="ai-topic">' + topicOpts + '</select></label>' +
-      '<label class="field"><span>Скільки слів</span><select id="ai-count">' + counts + '</select></label>' +
+      (isNew ? '<label class="field"><span>Назва теми</span><input id="ai-title" maxlength="40" placeholder="напр. Велика буква" value="' + esc(a.title) + '"></label>'
+        : '<label class="field"><span>Скільки слів</span><select id="ai-count">' + counts + '</select></label>') +
       '<label class="field"><span>Побажання (необовʼязково)</span><input id="ai-wish" maxlength="200" placeholder="напр. більше винятків, слова про природу" value="' + esc(a.wish) + '"></label>' +
       '</div>' +
+      (isNew ? '<p class="hint">ШІ складе тему, 2–4 правила й до 16 слів, які граються в усіх жанрах. Підходять теми з однією орфограмою на слово: ' +
+        'велика буква, пре-/при-, ненаголошені е/и тощо. Зазвичай коштує 0,05–0,10 $ на рахунку OpenRouter.</p>' : '') +
       (a.error ? '<p class="t-msg" role="alert">' + esc(a.error) + '</p>' : '') +
-      '<div class="btn-row"><button class="btn ' + (a.items ? 'btn-milk' : 'btn-primary') + '" type="button" id="ai-go"' + (T.working ? ' disabled' : '') + '>' +
-      (a.items ? 'Згенерувати ще' : 'Згенерувати') + '</button>' +
+      '<div class="btn-row"><button class="btn ' + (items ? 'btn-milk' : 'btn-primary') + '" type="button" id="ai-go"' + (T.working ? ' disabled' : '') + '>' +
+      (isNew ? (items ? 'Згенерувати заново' : 'Згенерувати тему') : items ? 'Згенерувати ще' : 'Згенерувати') + '</button>' +
       '<button class="btn btn-milk" type="button" id="ai-cancel">Скасувати</button></div></section>' +
-      (a.items ? '<section class="card tsec"><h2>Що запропонував ШІ <span class="chip">' + a.items.length + '</span></h2>' +
+      (isNew ? (a.gen ? topicPreviewHtml(a.gen, picked) : '') : a.items ? '<section class="card tsec"><h2>Що запропонував ШІ <span class="chip">' + a.items.length + '</span></h2>' +
         (a.items.length ? '<p class="hint">Позначено слова, які підтвердила автоперевірка. Решту можна додати теж: вони потраплять у тренування, а в контрольну — після вашого «Правильно».</p>' +
           '<ul class="word-list">' + a.items.map(aiItemHtml).join('') + '</ul>' +
           '<button class="btn btn-primary" type="button" id="ai-save"' + (picked && !T.working ? '' : ' disabled') + '>Додати вибрані (' + picked + ')</button>'
@@ -1409,14 +1416,20 @@
   function bindAi() {
     var a = T.aiForm;
     on('ai-key', 'input', function () { a.key = $('ai-key').value.trim(); });
-    on('ai-topic', 'change', function () { a.topic = $('ai-topic').value; a.items = null; draw(); });
+    on('ai-topic', 'change', function () { a.topic = $('ai-topic').value; a.items = null; a.gen = null; a.error = ''; draw(); });
+    on('ai-title', 'input', function () { a.title = $('ai-title').value; });
+    on('ai-rules-ok', 'change', function () { a.gen.rulesOk = $('ai-rules-ok').checked; draw(); });
+    on('ai-save-topic', 'click', saveAiTopic);
     on('ai-count', 'change', function () { a.count = parseInt($('ai-count').value, 10) || 10; });
     on('ai-wish', 'input', function () { a.wish = $('ai-wish').value; });
     on('ai-cancel', 'click', function () { T.aiForm = null; draw(); });
     on('ai-go', 'click', generateAi);
     on('ai-save', 'click', saveAi);
     all('[data-ai-item]').forEach(function (c) {
-      c.addEventListener('change', function () { a.items[+c.getAttribute('data-ai-item')].on = c.checked; draw(); });
+      c.addEventListener('change', function () {
+        (a.topic === '__new' ? a.gen.items : a.items)[+c.getAttribute('data-ai-item')].on = c.checked;
+        draw();
+      });
     });
   }
 
@@ -1428,16 +1441,14 @@
       P.ai.setKey(a.key);
       a.key = '';
     }
+    if (a.topic === '__new') { generateAiTopic(); return; }
     act('ШІ підбирає слова, до хвилини…', function () {
       return P.ai.generate(a.topic, a.count, a.wish).then(function (words) {
         words.forEach(function (w, i) { w.id = 'ai-' + i; });
         T.working = 'Автоперевірка ' + words.length + ' ' + P.ui.plural(words.length, 'слова', 'слів', 'слів') + '…';
         draw();
         return P.wordcheck.check(words, ctxForCheck()).then(function (res) {
-          a.items = words.map(function (w, i) {
-            var invalid = P.wordcheck.structure(w, ctxForCheck()).length > 0;
-            return { w: w, res: res[i], invalid: invalid, on: !invalid && res[i].autoCheck === 'ok' };
-          });
+          a.items = aiItems(words, res, ctxForCheck());
           return '';
         });
       }, function (e) {
@@ -1447,18 +1458,110 @@
     });
   }
 
+  /** Пропозиції ШІ зі статусом: некоректні (формат або жанри) вимкнено, перевірені — позначено. */
+  function aiItems(words, res, ctx) {
+    return words.map(function (w, i) {
+      var bad = P.wordcheck.structure(w, ctx).concat(P.ai.genreProblems(w));
+      var invalid = bad.length ? bad.join('; ') : '';
+      return { w: w, res: res[i], invalid: invalid, on: !invalid && res[i].autoCheck === 'ok' };
+    });
+  }
+
+  function topicCtx(gen) {
+    var ids = {};
+    gen.rules.forEach(function (r) { ids[r.id] = 1; });
+    return {
+      topicExists: function (id) { return id === gen.topic.id || !!P.content.topic(id); },
+      ruleExists: function (id) { return !!ids[id] || !!P.content.rule(id); }
+    };
+  }
+
+  function generateAiTopic() {
+    var a = T.aiForm;
+    if (!String(a.title || '').trim()) { a.error = 'Введіть назву теми.'; draw(); return; }
+    a.gen = null;
+    act('ШІ складає тему, правила й слова, до 2 хвилин…', function () {
+      return P.ai.generateTopic(a.title, a.wish).then(function (gen) {
+        gen.words.forEach(function (w, i) { w.id = 'ai-' + i; });
+        T.working = 'Автоперевірка ' + gen.words.length + ' ' + P.ui.plural(gen.words.length, 'слова', 'слів', 'слів') + '…';
+        draw();
+        return P.wordcheck.check(gen.words, topicCtx(gen)).then(function (res) {
+          gen.items = aiItems(gen.words, res, topicCtx(gen));
+          gen.rulesOk = false;
+          a.gen = gen;
+          return '';
+        });
+      }, function (e) {
+        a.error = e.message || String(e);
+        return '';
+      });
+    });
+  }
+
+  function topicPreviewHtml(gen, picked) {
+    var t = gen.topic, pal = P.content.PALETTE[t.color] || {}, c = P.content.cfg();
+    var ok = gen.items.filter(function (x) { return x.on; }).length;
+    var pdf = c.pravopysPdfUrl;
+    return '<section class="card tsec"><h2><span class="dot" style="background:' + esc(pal.hex || '#888') + '"></span> ' + esc(t.title) +
+      (t.paragraphs ? ' <span class="chip">' + esc(t.paragraphs) + '</span>' : '') + '</h2>' +
+      '<h3>Правила</h3><p class="hint"><b>Перевірте кожне правило й §</b>: ШІ може помилитися з номером параграфа.' +
+      (pdf ? ' <a href="' + esc(pdf) + '" target="_blank" rel="noopener">Правопис 2019 (PDF)</a>' : '') + '</p>' +
+      '<ul class="issues">' + gen.rules.map(function (r) {
+        return '<li><b>' + esc(r.title) + '</b> · ' + esc(r.paragraph) + '<br>' + esc(r.text) +
+          (r.examples.length ? '<br><small>' + esc(r.examples.join('; ')) + '</small>' : '') + '</li>';
+      }).join('') + '</ul>' +
+      '<label class="check"><input type="checkbox" id="ai-rules-ok"' + (gen.rulesOk ? ' checked' : '') + '> Я перевірив(-ла) правила й §</label>' +
+      '</section>' +
+      '<section class="card tsec"><h2>Слова <span class="chip">' + gen.items.length + '</span></h2>' +
+      '<p class="hint">Усі слова граються в кожному жанрі. Позначено ті, що підтвердив словник; для контрольної за темою потрібно ≥ ' + c.quizSize +
+      ' перевірених (зараз ' + ok + '). Решту можна додати й позначити «Правильно» потім.</p>' +
+      '<ul class="word-list">' + gen.items.map(aiItemHtml).join('') + '</ul>' +
+      '<button class="btn btn-primary" type="button" id="ai-save-topic"' + (picked && gen.rulesOk && !T.working ? '' : ' disabled') + '>' +
+      'Зберегти тему (' + picked + ' ' + P.ui.plural(picked, 'слово', 'слова', 'слів') + ')</button>' +
+      (gen.rulesOk ? '' : '<p class="hint">Щоб зберегти, підтвердіть правила.</p>') + '</section>';
+  }
+
+  function wordRow(w, r) {
+    return {
+      id: P.util.newId('words'), topic: w.topic, display: w.display, options: w.options.join(' | '), answer: w.answer, full: w.full,
+      ruleId: w.ruleId || r.ruleId || '', paragraph: w.paragraph, isException: w.isException ? 'TRUE' : 'FALSE',
+      explanation: w.explanation, emoji: w.emoji || '', autoCheck: r.autoCheck, autoNote: r.autoCheck === 'ok' ? '' : r.autoNote,
+      verified: 'FALSE', verifiedAt: '', example: 'FALSE'
+    };
+  }
+
+  function saveAiTopic() {
+    var gen = T.aiForm.gen;
+    var picked = gen.items.filter(function (x) { return x.on && !x.invalid; });
+    if (!picked.length || !gen.rulesOk) return;
+    var t = gen.topic;
+    var order = P.content.topics().reduce(function (m, x) { return Math.max(m, parseInt(x.order, 10) || 0); }, 0) + 10;
+    var data = {
+      topics: [{ id: t.id, title: t.title, color: t.color, illustration: '', order: String(order), paragraphs: t.paragraphs, example: 'FALSE' }],
+      rules: gen.rules.map(function (r) {
+        return { id: r.id, topic: t.id, title: r.title, text: r.text, examples: r.examples.join('; '), paragraph: r.paragraph, example: 'FALSE' };
+      }),
+      words: picked.map(function (it) { return wordRow(it.w, it.res); })
+    };
+    act('Зберігаємо тему «' + t.title + '» у Таблицю…', function () {
+      return P.google.appendToTabs(T.ws.contentId, data).then(function () {
+        return refreshUntil(function () {
+          return !!P.content.topic(t.id) && data.words.every(function (r) { return !!P.content.word(r.id); });
+        });
+      }).then(function () {
+        T.aiForm = null;
+        var q = P.content.canQuiz(t.id);
+        return '✓ Тема «' + t.title + '» додана: ' + data.words.length + ' ' + P.ui.plural(data.words.length, 'слово', 'слова', 'слів') +
+          ', правил: ' + data.rules.length + '. Вона вже на головній.' +
+          (q.ok ? '' : ' Для контрольної за темою позначте «Правильно» ще ' + (q.need - q.have) + ' ' + P.ui.plural(q.need - q.have, 'слово', 'слова', 'слів') + '.');
+      });
+    });
+  }
+
   function saveAi() {
     var a = T.aiForm, picked = a.items.filter(function (x) { return x.on && !x.invalid; });
     if (!picked.length) return;
-    var rows = picked.map(function (it) {
-      var w = it.w, r = it.res;
-      return {
-        id: P.util.newId('words'), topic: w.topic, display: w.display, options: w.options.join(' | '), answer: w.answer, full: w.full,
-        ruleId: w.ruleId || r.ruleId || '', paragraph: w.paragraph, isException: w.isException ? 'TRUE' : 'FALSE',
-        explanation: w.explanation, emoji: w.emoji || '', autoCheck: r.autoCheck, autoNote: r.autoCheck === 'ok' ? '' : r.autoNote,
-        verified: 'FALSE', verifiedAt: '', example: 'FALSE'
-      };
-    });
+    var rows = picked.map(function (it) { return wordRow(it.w, it.res); });
     act('Додаємо ' + rows.length + ' ' + P.ui.plural(rows.length, 'слово', 'слова', 'слів') + ' в Таблицю…', function () {
       return P.google.appendRows(T.ws.contentId, 'words', rows).then(function () {
         return refreshUntil(function () { return rows.every(function (r) { return !!P.content.word(r.id); }); });
