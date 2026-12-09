@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 120" width="600" height="120">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 120" width="960" height="120">
   <!--
     Спрайт ілюстрацій тем і правил: клітинки 120×120 у ряд.
     Порядок клітинок збігається з SPRITE у js/app.js:
       0 apostrophe · 1 rule-apostrophe-labial · 2 rule-apostrophe-r
       3 rule-apostrophe-prefix · 4 rule-apostrophe-no (no-cluster, no-soft-r)
+      5 soft-sign · 6 simplification · 7 doubling
     Палітра ТЗ § 11, контур 2 px графіт.
   -->
   <view id="apostrophe" viewBox="0 0 120 120"/>
@@ -11,6 +12,9 @@
   <view id="rule-apostrophe-r" viewBox="240 0 120 120"/>
   <view id="rule-apostrophe-prefix" viewBox="360 0 120 120"/>
   <view id="rule-apostrophe-no" viewBox="480 0 120 120"/>
+  <view id="soft-sign" viewBox="600 0 120 120"/>
+  <view id="simplification" viewBox="720 0 120 120"/>
+  <view id="doubling" viewBox="840 0 120 120"/>
 
   <g stroke="#202321" stroke-width="2" stroke-linejoin="round">
     <!-- 0: тема «Апостроф» (лежить на синій плитці) -->
@@ -61,6 +65,37 @@
       <circle cx="58" cy="48" r="12" fill="#202321"/>
       <polygon points="64,55 70,59 54,84 48,81" fill="#202321"/>
       <rect x="20" y="54" width="80" height="12" rx="4" fill="#D93A3A" transform="rotate(-40 60 60)"/>
+    </g>
+
+    <!-- 5: тема «Мʼякий знак» (лежить на зеленій плитці): геометричний ь -->
+    <g transform="translate(600 0)">
+      <circle cx="60" cy="60" r="44" fill="#F8F7F2"/>
+      <rect x="40" y="26" width="14" height="66" rx="2" fill="#202321"/>
+      <path d="M54 56 H64 A18 18 0 0 1 64 92 H54 Z" fill="#13924A"/>
+      <circle cx="64" cy="74" r="6" fill="#F8F7F2"/>
+      <rect x="86" y="10" width="22" height="22" rx="3" fill="#E8650A" transform="rotate(15 97 21)"/>
+      <polygon points="12,110 30,82 48,110" fill="#2457E6"/>
+    </g>
+
+    <!-- 6: тема «Спрощення» (лежить на помаранчевій плитці): середня літера випадає -->
+    <g transform="translate(720 0)">
+      <circle cx="60" cy="60" r="44" fill="#F8F7F2"/>
+      <rect x="18" y="46" width="24" height="28" rx="4" fill="#202321"/>
+      <rect x="48" y="46" width="24" height="28" rx="4" fill="#F8F7F2" stroke-dasharray="4 3"/>
+      <rect x="78" y="46" width="24" height="28" rx="4" fill="#202321"/>
+      <polygon points="60,84 70,100 50,100" fill="#E8650A"/>
+      <rect x="44" y="56" width="32" height="8" rx="3" fill="#D93A3A" transform="rotate(-35 60 60)"/>
+      <circle cx="98" cy="20" r="10" fill="#7A3BE0"/>
+    </g>
+
+    <!-- 7: тема «Подвоєння» (лежить на фіолетовій плитці): дві однакові фігури -->
+    <g transform="translate(840 0)">
+      <circle cx="60" cy="60" r="44" fill="#F8F7F2"/>
+      <rect x="26" y="38" width="34" height="44" rx="6" fill="#7A3BE0"/>
+      <rect x="54" y="38" width="34" height="44" rx="6" fill="#7A3BE0" opacity=".85"/>
+      <rect x="54" y="38" width="6" height="44" fill="#202321" stroke="none"/>
+      <polygon points="96,96 112,112 80,112" fill="#E8650A"/>
+      <rect x="8" y="8" width="20" height="20" rx="3" fill="#13924A" transform="rotate(-12 18 18)"/>
     </g>
   </g>
 </svg>

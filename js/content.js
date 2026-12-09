@@ -31,7 +31,7 @@
     topics: ['id', 'title', 'color', 'illustration', 'order', 'paragraphs', 'example'],
     rules: ['id', 'topic', 'title', 'text', 'examples', 'paragraph', 'example'],
     words: ['id', 'topic', 'display', 'options', 'answer', 'full', 'ruleId', 'paragraph',
-      'isException', 'explanation', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example'],
+      'isException', 'explanation', 'emoji', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example'],
     tests: ['id', 'title', 'topics', 'wordIds', 'size', 'className', 'createdAt', 'example']
   };
   // Без цих стовпців лист не наш (gviz на неіснуючий лист віддає перший лист Таблиці).
@@ -39,7 +39,7 @@
   var ID_PREFIX = { topics: 't-', rules: 'r-', words: 'w-', tests: 'q-' };
   // Поля, у яких апостроф не виправляємо (ідентифікатори й адреси).
   var NO_APOS_FIX = { id: 1, topic: 1, topics: 1, ruleId: 1, wordIds: 1, color: 1, illustration: 1, order: 1, size: 1,
-    autoCheck: 1, verified: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
+    autoCheck: 1, verified: 1, emoji: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
 
   /* ---------- утиліти ---------- */
 
@@ -77,6 +77,23 @@
     return s === 'true' || s === '1' || s === 'так' || s === 'істина' || s === 'истина' || s === 'yes';
   }
 
+  /**
+   * Емоджі слова (ТЗ § 9.1): одне емоджі або ''. Повертає { value, ok }.
+   * Без \p{…} у старих браузерах просто приймаємо короткий рядок без літер.
+   */
+  var EMOJI_RE = null;
+  try { EMOJI_RE = new RegExp('^(?:\\p{Extended_Pictographic}|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)', 'u'); } catch (e) { /* старий браузер */ }
+  function cleanEmoji(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return { value: '', ok: true };
+    // Лише одне емоджі: перша графема, якщо браузер уміє їх ділити.
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      try { s = new Intl.Segmenter().segment(s)[Symbol.iterator]().next().value.segment; } catch (e) { /* ignore */ }
+    }
+    var ok = s.length <= 16 && !/[A-Za-zА-Яа-яІіЇїЄєҐґ\s<>&"]/.test(s) && (!EMOJI_RE || EMOJI_RE.test(s));
+    return ok ? { value: s, ok: true } : { value: '', ok: false };
+  }
+
   /** Новий id власного запису: префікс + 5 випадкових символів (ТЗ § 9.1). */
   function newId(kind) {
     var abc = 'abcdefghijkmnpqrstuvwxyz23456789', out = '';
@@ -84,7 +101,7 @@
     return (ID_PREFIX[kind] || 'x-') + out;
   }
 
-  P.util = { hash53: hash53, esc: esc, isUrl: isUrl, parseBool: parseBool, newId: newId, APOS: APOS, NOTHING: NOTHING };
+  P.util = { hash53: hash53, esc: esc, cleanEmoji: cleanEmoji, isUrl: isUrl, parseBool: parseBool, newId: newId, APOS: APOS, NOTHING: NOTHING };
 
   /* ---------- налаштування ---------- */
 
@@ -320,7 +337,7 @@
         id: w.id, topic: w.topic, display: w.display, options: parseOptions(w.options),
         answer: (w.answer === '-' || w.answer === '–') ? NOTHING : w.answer, full: w.full,
         ruleId: w.ruleId, paragraph: w.paragraph, isException: parseBool(w.isException),
-        explanation: w.explanation, own: own, row: o.row, where: originLabel(o),
+        explanation: w.explanation, emoji: cleanEmoji(w.emoji).value, own: own, row: o.row, where: originLabel(o),
         autoCheck: own ? String(w.autoCheck || '').toLowerCase() : 'ok',
         autoNote: own ? w.autoNote || '' : '',
         verified: own ? parseBool(w.verified) : true,
@@ -330,6 +347,7 @@
       if (!topicsById[w.topic]) bad.unshift('topic «' + w.topic + '» немає серед тем');
       if (w.ruleId && !rulesById[w.ruleId]) bad.push('ruleId «' + w.ruleId + '» немає серед правил');
       if (bad.length) { err(o, bad.join('; ') + ' — слово пропущено'); return; }
+      if (!cleanEmoji(w.emoji).ok) warn(o, 'emoji «' + w.emoji + '» не схоже на одне емоджі — картинку не показуємо');
       if (!w.ruleId) warn(o, 'немає ruleId');
       else if (rulesById[w.ruleId].topic !== w.topic) warn(o, 'ruleId «' + w.ruleId + '» з іншої теми');
       // До контрольної допускаються вбудовані, автоматично перевірені або перевірені вчителем (ТЗ § 9.1).

@@ -82,6 +82,7 @@
             return '<div class="ccard ccard-closed" aria-label="Закрита картка"><span>?</span></div>';
           }
           return '<article class="ccard ccard-open">' +
+            (w.emoji ? '<span class="ccard-emoji" aria-hidden="true">' + esc(w.emoji) + '</span>' : '') +
             '<span class="ccard-word">' + ui.wordFull(w) + '</span>' +
             '<span class="ccard-why">' + esc(w.explanation) + '</span>' + ui.paraBadge(w.paragraph) + '</article>';
         }).join('') + '</div></section>';

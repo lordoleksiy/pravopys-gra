@@ -48,10 +48,12 @@
       }
       function esc(s) { return P.util.esc(String(s == null ? '' : s)); }
       function corrupt(w) {
-        var a = w.answer === P.util.APOS ? P.util.NOTHING : P.util.APOS;
+        // Інший варіант зі списку замість правильного (для будь-якої теми).
+        var a = w.options.filter(function (o) { return o !== w.answer; })[0];
         var c = {};
         Object.keys(w).forEach(function (k) { c[k] = w[k]; });
         c.answer = a;
+        c.isException = false;
         c.full = w.display.replace('_', a === P.util.NOTHING ? '' : a);
         return c;
       }

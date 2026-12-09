@@ -42,10 +42,11 @@
       '4. Апостроф — лише символ ʼ (U+02BC).',
       '5. explanation — до 15 слів, просто, з правилом; paragraph — § правопису, напр. «§ 7».',
       '6. ruleId — лише з наведеного списку правил або порожньо.',
+      '7. emoji — одне емоджі (Unicode 13 або старше), що ілюструє ЗНАЧЕННЯ слова, а не написання; для абстрактних слів — порожній рядок.',
       '',
       'Відповідай ЛИШЕ JSON без пояснень:',
       '{"words":[{"full":"мʼята","display":"м_ята","answer":"ʼ","options":["ʼ","' + NOTHING + '","ь"],' +
-        '"ruleId":"","paragraph":"§ 7","isException":false,"explanation":"Після губного м перед я пишемо апостроф."}]}'
+        '"ruleId":"","paragraph":"§ 7","isException":false,"emoji":"🌿","explanation":"Після губного м перед я пишемо апостроф."}]}'
     ].filter(function (s) { return s !== ''; }).join('\n');
   }
 
@@ -64,7 +65,7 @@
   function toWord(x, topic) {
     var answer = fixApos(x.answer);
     if (!answer || answer === '-' || answer === '–' || /^нічого$/i.test(answer)) answer = NOTHING;
-    var tpl = P.wordcheck.optionsFor(topic.id, answer);
+    var tpl = P.wordcheck.optionsFor(topic.id, answer, fixApos(x.display));
     var opts = tpl || (Array.isArray(x.options) ? x.options : String(x.options || '').split('|')).map(function (o) {
       o = fixApos(o);
       return (!o || o === '-' || o === '–') ? NOTHING : o;
@@ -76,16 +77,14 @@
       id: '', topic: topic.id, display: fixApos(x.display), options: opts, answer: answer, full: fixApos(x.full),
       ruleId: ruleId, paragraph: String(x.paragraph || (rule && rule.paragraph) || topic.paragraphs || '').trim(),
       isException: x.isException === true || /^(true|так)$/i.test(String(x.isException)),
-      explanation: String(x.explanation || '').trim()
+      explanation: String(x.explanation || '').trim(), emoji: P.util.cleanEmoji(x.emoji).value
     };
   }
 
-  /** Запит до OpenRouter. Повертає масив слів (ще без автоперевірки). */
-  function generate(topicId, count, wish) {
+  /** Один запит до OpenRouter; повертає текст відповіді моделі. */
+  function chat(text, temperature) {
     var k = key();
     if (!k) return Promise.reject(new Error('Вставте ключ OpenRouter.'));
-    var topic = P.content.topic(topicId);
-    if (!topic) return Promise.reject(new Error('Оберіть тему.'));
     var ctrl = window.AbortController ? new AbortController() : null;
     var timer = ctrl && setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
     return fetch(URL, {
@@ -96,8 +95,8 @@
         'HTTP-Referer': location.origin + location.pathname, 'X-Title': 'Pravopys-gra'
       },
       body: JSON.stringify({
-        model: model(), temperature: 0.4, response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt(topic, count, wish) }]
+        model: model(), temperature: temperature, response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content: text }]
       })
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
@@ -105,12 +104,20 @@
         if (r.status === 402) throw new Error('На рахунку OpenRouter закінчились кошти.');
         if (!r.ok) throw new Error('OpenRouter: ' + ((j.error && j.error.message) || 'HTTP ' + r.status));
         var msg = j.choices && j.choices[0] && j.choices[0].message;
-        return parseJson(msg && msg.content);
+        if (timer) clearTimeout(timer);
+        return String((msg && msg.content) || '');
       });
     }, function (e) {
-      throw new Error(e && e.name === 'AbortError' ? 'ШІ не відповів вчасно. Спробуйте ще раз.' : 'Немає зʼєднання з openrouter.ai.');
-    }).then(function (list) {
       if (timer) clearTimeout(timer);
+      throw new Error(e && e.name === 'AbortError' ? 'ШІ не відповів вчасно. Спробуйте ще раз.' : 'Немає зʼєднання з openrouter.ai.');
+    });
+  }
+
+  /** Запит до OpenRouter. Повертає масив слів (ще без автоперевірки). */
+  function generate(topicId, count, wish) {
+    var topic = P.content.topic(topicId);
+    if (!topic) return Promise.reject(new Error('Оберіть тему.'));
+    return chat(prompt(topic, count, wish), 0.4).then(parseJson).then(function (list) {
       var seen = {};
       P.content.wordsOf(topicId).forEach(function (w) { seen[P.wordcheck.normalize(w.full)] = 1; });
       return list.map(function (x) { return toWord(x || {}, topic); }).filter(function (w) {
@@ -119,11 +126,31 @@
         seen[n] = 1;
         return true;
       });
-    }, function (e) { if (timer) clearTimeout(timer); throw e; });
+    });
+  }
+
+  /** 4–6 емоджі до слова (ТЗ § 9.5, п. 6). Надсилається лише саме слово. */
+  function suggestEmoji(full) {
+    var text = [
+      'Запропонуй 6 різних емоджі, які ілюструють ЗНАЧЕННЯ українського слова «' + String(full || '').trim() + '» для учня 5 класу.',
+      'Лише емоджі з Unicode 13 або старших версій, по одному в елементі масиву. Нічого, що підказує написання (літер, цифр-підказок).',
+      'Відповідай ЛИШЕ JSON без пояснень: {"emoji":["🌿","🍃"]}'
+    ].join('\n');
+    return chat(text, 0.7).then(function (t) {
+      var a = t.indexOf('{'), b = t.lastIndexOf('}');
+      var j = a >= 0 && b > a ? JSON.parse(t.slice(a, b + 1)) : null;
+      var seen = {}, out = [];
+      ((j && j.emoji) || []).forEach(function (e) {
+        var v = P.util.cleanEmoji(e).value;
+        if (v && !seen[v]) { seen[v] = 1; out.push(v); }
+      });
+      if (!out.length) throw new Error('ШІ не запропонував емоджі. Спробуйте ще раз або введіть своє.');
+      return out.slice(0, 6);
+    });
   }
 
   P.ai = {
     DEFAULT_MODEL: DEFAULT_MODEL, key: key, setKey: setKey, model: model, setModel: setModel, maskedKey: maskedKey,
-    generate: generate, prompt: prompt, toWord: toWord
+    generate: generate, suggestEmoji: suggestEmoji, prompt: prompt, toWord: toWord
   };
 })(window.Pravopys = window.Pravopys || {});

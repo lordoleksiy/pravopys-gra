@@ -109,6 +109,37 @@ async function smallTargets(page) {
     }
   }
 
+  // Етап 3: чотири теми, кожна з контрольною; емоджі в грі й колекції; ілюстрації тем.
+  {
+    const { ctx } = await newCtx(browser, { w: 360 });
+    const page = await ctx.newPage(); const errs = watch(page); const ov = [];
+    await page.goto(FILE + '#/'); await page.waitForSelector('.tile');
+    const tiles = await page.$$eval('.tile', xs => xs.map(x => x.textContent));
+    ok('етап 3: на головній 4 теми', tiles.length === 4 && ['Апостроф', 'Мʼякий знак', 'Спрощення', 'Подвоєння'].every(t => tiles.some(x => x.includes(t))), tiles.length + '');
+    for (const t of ['soft-sign', 'simplification', 'doubling']) {
+      await page.goto(FILE + '#/topic/' + t); await page.waitForSelector('.rule');
+      const sprite = await page.$('.head-illus.illus-sprite');
+      const quizOn = !!(await page.$('a[href="#/play/quiz/' + t + '"]'));
+      ok('етап 3: ' + t + ' — правила, ілюстрація, контрольна доступна', !!sprite && quizOn);
+      await page.goto(FILE + '#/play/training/' + t);
+      await page.waitForSelector('.btn-answer');
+      const emoji = await page.$eval('.play-emoji', e => e.textContent).catch(() => '');
+      ok('етап 3: ' + t + ' — емоджі над словом', !!emoji, emoji);
+      ok('етап 3: ' + t + ' — тренування проходиться', await playThrough(page, t, ov));
+      await page.goto(FILE + '#/play/quiz/' + t);
+      await page.fill('input[name=name]', 'Тест Учень'); await page.click('#start-form button[type=submit]');
+      ok('етап 3: ' + t + ' — контрольна з оцінкою', (await playThrough(page, t + '-quiz', ov)) && !!(await page.$('.grade')));
+    }
+    // відкрити картку колекції: правильно відповісти на всі слова-винятки «Подвоєння»
+    await page.evaluate(() => { const P = window.Pravopys; P.content.wordsOf('doubling').filter(w => w.isException).forEach(w => P.progress.addCard(w.id)); });
+    await page.goto(FILE + '#/collection'); await page.waitForSelector('.ccard');
+    const ce = await page.$$eval('.ccard-open .ccard-emoji', xs => xs.length);
+    ok('етап 3: колекція показує емоджі', ce >= 7, 'cards with emoji=' + ce);
+    ok('етап 3: без горизонтального скролу', !ov.length, ov.join('; '));
+    ok('етап 3: без помилок у консолі', !errs.length, errs.slice(0, 3).join(' | '));
+    await ctx.close();
+  }
+
   for (const [envName, BASE] of [['file', FILE], ['http', HTTP]]) {
     const { ctx } = await newCtx(browser, { noStorage: true });
     const page = await ctx.newPage(); const errs = watch(page); const ov = [];

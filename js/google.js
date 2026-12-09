@@ -272,7 +272,7 @@
       examples: 'Оксана; Тарас', paragraph: '§ 49', example: true }],
     words: [{ id: 'w-zrazok', topic: 'apostrophe', display: 'сім_я', options: 'ʼ | — | ь', answer: 'ʼ', full: 'сімʼя',
       ruleId: 'apostrophe-labial', paragraph: '§ 7', isException: false,
-      explanation: 'Після губного м перед я пишемо апостроф.', autoCheck: '', autoNote: '', verified: false, verifiedAt: '', example: true }],
+      explanation: 'Після губного м перед я пишемо апостроф.', emoji: '👨‍👩‍👧', autoCheck: '', autoNote: '', verified: false, verifiedAt: '', example: true }],
     tests: [{ id: 'q-zrazok', title: 'Апостроф (зразок)', topics: 'apostrophe', wordIds: '', size: '12', className: '5-А',
       createdAt: '', example: true }]
   };
@@ -297,6 +297,8 @@
       [''],
       ['Правила'],
       ['• Рядки з example = TRUE — зразки, гра їх ігнорує.'],
+      ['• emoji — одне емоджі до слова або порожньо. Змінити його зручніше в кабінеті: «Слова» → емоджі біля слова.'],
+      ['• Видаляти слова, теми й контрольні можна в кабінеті; відновити — лише через історію версій цієї Таблиці.'],
       ['• Апостроф — лише ʼ (U+02BC). Символи \' і ’ сайт замінить сам, але покаже попередження.'],
       ['• У display рівно один «_»; варіанти в options — через «|»; «—» означає «нічого не писати».'],
       ['• color теми — одна з назв: blue, green, orange, violet, red, teal.'],
@@ -505,6 +507,34 @@
         return api('POST', SHEETS + '/' + id + '/values:batchUpdate', { valueInputOption: 'RAW', data: updates })
           .then(function () { return updates.length; });
       });
+    });
+  }
+
+  /**
+   * Видалення рядків за id (ТЗ § 9.8): ids = { words: [...], rules: [...], topics: [...], tests: [...] }.
+   * Номери рядків шукаються заново (вчитель міг вставляти рядки), усе видаляється одним batchUpdate.
+   * Повертає кількість видалених рядків.
+   */
+  function deleteByIds(id, ids) {
+    var tabs = Object.keys(ids || {}).filter(function (t) { return ids[t] && ids[t].length; });
+    if (!tabs.length) return Promise.resolve(0);
+    return Promise.all([sheetsMeta(id)].concat(tabs.map(function (t) { return readTab(id, t); }))).then(function (r) {
+      var gid = {}, reqs = [];
+      (r[0].sheets || []).forEach(function (s) { gid[s.properties.title] = s.properties.sheetId; });
+      tabs.forEach(function (t, k) {
+        var data = r[k + 1], want = {};
+        ids[t].forEach(function (x) { want[x] = 1; });
+        var idCol = data.header.map(function (h) { return h.toLowerCase(); }).indexOf('id');
+        if (idCol < 0 || gid[t] == null) return;
+        var rows = [];
+        data.rows.forEach(function (row, i) { if (want[String(row[idCol] || '').trim()]) rows.push(i + 1); });
+        rows.sort(function (a, b) { return b - a; }); // знизу вгору, щоб індекси не зсувались
+        rows.forEach(function (ix) {
+          reqs.push({ deleteDimension: { range: { sheetId: gid[t], dimension: 'ROWS', startIndex: ix, endIndex: ix + 1 } } });
+        });
+      });
+      if (!reqs.length) return 0;
+      return api('POST', SHEETS + '/' + id + ':batchUpdate', { requests: reqs }).then(function () { return reqs.length; });
     });
   }
 
@@ -844,6 +874,7 @@
     appendRows: appendRows,
     updateById: updateById,
     updateMany: updateMany,
+    deleteByIds: deleteByIds,
     cleanupBundled: cleanupBundled,
     responses: responses,
     sheetUrl: function (id) { return 'https://docs.google.com/spreadsheets/d/' + id + '/edit'; },
