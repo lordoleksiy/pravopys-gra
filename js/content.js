@@ -32,14 +32,16 @@
     rules: ['id', 'topic', 'title', 'text', 'examples', 'paragraph', 'example'],
     words: ['id', 'topic', 'display', 'options', 'answer', 'full', 'ruleId', 'paragraph',
       'isException', 'explanation', 'emoji', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example'],
-    tests: ['id', 'title', 'topics', 'wordIds', 'size', 'className', 'createdAt', 'example']
+    tests: ['id', 'title', 'topics', 'wordIds', 'size', 'genre', 'className', 'createdAt', 'example']
   };
   // Без цих стовпців лист не наш (gviz на неіснуючий лист віддає перший лист Таблиці).
   var REQUIRED = { topics: ['id', 'title'], rules: ['id', 'topic', 'text'], words: ['id', 'display', 'answer'], tests: ['id', 'wordids'] };
+  // Жанри контрольної вчителя (ТЗ § 4.1, § 9.1); «Швидкий раунд» — лише тренування.
+  var QUIZ_GENRES = ['choose', 'spot', 'type'];
   var ID_PREFIX = { topics: 't-', rules: 'r-', words: 'w-', tests: 'q-' };
   // Поля, у яких апостроф не виправляємо (ідентифікатори й адреси).
   var NO_APOS_FIX = { id: 1, topic: 1, topics: 1, ruleId: 1, wordIds: 1, color: 1, illustration: 1, order: 1, size: 1,
-    autoCheck: 1, verified: 1, emoji: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
+    autoCheck: 1, verified: 1, emoji: 1, genre: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
 
   /* ---------- утиліти ---------- */
 
@@ -390,6 +392,8 @@
       if (bad.length) err(o, bad.join('; '));
       tests.push({
         id: q.id, title: q.title || 'Контрольна', topics: tIds, wordIds: wIds, size: size,
+        // Жанр контрольної (ТЗ § 4.1): choose за замовчуванням, також для порожнього чи невідомого.
+        genre: QUIZ_GENRES.indexOf(String(q.genre || '').trim().toLowerCase()) >= 0 ? String(q.genre).trim().toLowerCase() : 'choose',
         className: q.className || '', createdAt: q.createdAt || '', row: o.row, where: originLabel(o),
         have: have, need: need, ready: !bad.length && have >= need && need > 0
       });

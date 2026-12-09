@@ -53,6 +53,14 @@
     var weakN = P.content.wordsOf(t.id).filter(function (w) { return weak[w.id]; }).length;
     var fixLink = weakN ? '<a class="dock-fix" href="#/play/fix/' + encodeURIComponent(t.id) + '">Виправ помилки: ' +
       weakN + ' ' + P.ui.plural(weakN, 'слово', 'слова', 'слів') + ' →</a>' : '';
+    // Жанр тренування (ТЗ § 4.1): за замовчуванням «Обери правильно», телефон памʼятає вибір.
+    var genre = P.store.get('trainGenre', 'choose');
+    if (P.game.TRAIN_GENRES.indexOf(genre) < 0) genre = 'choose';
+    function trainHref(g) { return '#/play/training/' + encodeURIComponent(t.id) + (g === 'choose' ? '' : '/' + g); }
+    var genres = '<div class="genres" role="radiogroup" aria-label="Жанр тренування">' + P.game.TRAIN_GENRES.map(function (g) {
+      return '<button class="genre' + (g === genre ? ' genre-on' : '') + '" type="button" role="radio" aria-checked="' + (g === genre) +
+        '" data-genre="' + g + '">' + esc(P.game.GENRES[g].title) + '</button>';
+    }).join('') + '</div>';
     var quizHint = quiz.ok ? '' :
       '<p id="quiz-hint" class="dock-hint">Контрольна стане доступною, коли в темі буде ≥ ' + quiz.need +
       ' перевірених слів (зараз ' + quiz.have + ').</p>';
@@ -67,9 +75,23 @@
       '<section class="section rules" aria-label="Правила" style="' + ui.topicStyle(t) + '">' + rulesHtml + '</section>' +
       '<div style="' + ui.topicStyle(t) + '">' + exHtml + '</div>' +
       '<div class="dock-space"></div>' +
-      '<nav class="dock" aria-label="Почати гру">' + fixLink + quizHint +
-      '<div class="dock-row"><a class="btn btn-milk btn-mode" href="#/play/training/' + encodeURIComponent(t.id) + '">Тренування<small>без оцінки</small></a>' +
+      '<nav class="dock" aria-label="Почати гру">' + fixLink + quizHint + genres +
+      '<div class="dock-row"><a class="btn btn-milk btn-mode" id="train-btn" href="' + trainHref(genre) + '">Тренування<small id="train-genre">' +
+      esc(P.game.GENRES[genre].title.toLowerCase()) + '</small></a>' +
       quizBtn + '</div></nav>');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-genre]'), function (b) {
+      b.addEventListener('click', function () {
+        var g = b.getAttribute('data-genre');
+        P.store.set('trainGenre', g);
+        Array.prototype.forEach.call(document.querySelectorAll('[data-genre]'), function (x) {
+          var on = x === b;
+          x.classList.toggle('genre-on', on);
+          x.setAttribute('aria-checked', String(on));
+        });
+        document.getElementById('train-btn').href = trainHref(g);
+        document.getElementById('train-genre').textContent = P.game.GENRES[g].title.toLowerCase();
+      });
+    });
   }
 
   function renderCollection(el, setScreen) {
