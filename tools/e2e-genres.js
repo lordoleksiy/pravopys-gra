@@ -50,6 +50,11 @@ const lastPost = name => posts.filter(x => x.get(E('name')) === name).pop();
       if (m === 'GET' && /\?fields=sheets/.test(u)) return r.fulfill({ json: { sheets: Object.keys(GID).map(t => ({ properties: { sheetId: GID[t], title: t, index: GID[t] } })) } });
       let mm;
       if (m === 'GET' && (mm = /values\/(\w+)!A1:AZ5000/.exec(u))) return r.fulfill({ json: { values: SHEET[mm[1]] || [] } });
+      if (m === 'POST' && /values:batchUpdate/.test(u)) {
+        // Нова контрольна (§ 9.5): нові слова й рядок tests одним записом.
+        JSON.parse(req.postData()).data.forEach(d => { const k = /^(\w+)!A(\d+)/.exec(d.range); if (k && SHEET[k[1]]) d.values.forEach((row, i) => { SHEET[k[1]][+k[2] - 1 + i] = row; }); });
+        return r.fulfill({ json: {} });
+      }
       if (m === 'PUT' && (mm = /values\/tests!A(\d+)/.exec(u))) {
         const rows = JSON.parse(req.postData()).values;
         rows.forEach((row, i) => { SHEET.tests[+mm[1] - 1 + i] = row; });
@@ -220,15 +225,20 @@ const lastPost = name => posts.filter(x => x.get(E('name')) === name).pop();
   await t.waitForSelector('.tabs', { timeout: 10000 });
   ok('у списку контрольних видно жанр', /Знайди помилку · 12 слів/.test(await t.textContent('.test-list')) && /Обери правильно · 12 слів/.test(await t.textContent('.test-list')));
   await t.click('text=Нова контрольна');
-  ok('у конструкторі 3 жанри, за замовчуванням «Обери правильно»', (await t.$$('input[name=b-genre]')).length === 3 &&
-    await t.isChecked('input[name=b-genre][value=choose]'));
-  await t.check('input[name=b-genre][value=type]');
-  await t.click('#b-save');
+  // «Складніше»: пропозиція з трьох жанрів (§ 9.5).
+  await t.check('input[name=b-level][value=hard]');
+  await t.click('#b-next1');
+  await t.waitForSelector('.bblock');
+  const gs = await t.$$eval('[data-bgenre]', xs => xs.map(x => x.value));
+  ok('«складніше»: блоки choose + spot + type', gs.join(',') === 'choose,spot,type', gs.join(','));
+  await t.selectOption('[data-bgenre="0"]', 'type');
+  await t.click('#b-next2'); await t.click('#b-save');
   await t.waitForSelector('.test-list', { timeout: 10000 }); await t.waitForTimeout(300);
   const H = SHEET.tests[0], row = SHEET.tests[SHEET.tests.length - 1];
-  ok('збережено genre = type', row[H.indexOf('genre')] === 'type', JSON.stringify(row));
+  const plan = JSON.parse(row[H.indexOf('plan')] || '{}');
+  ok('збережено genre = type (перший блок) і план з 3 блоків', row[H.indexOf('genre')] === 'type' && plan.blocks && plan.blocks.length === 3, JSON.stringify(row));
   await t.click('[data-edit-test=q-spot]');
-  ok('«Змінити» показує жанр контрольної', await t.isChecked('input[name=b-genre][value=spot]'));
+  ok('«Змінити» показує жанр контрольної', await t.inputValue('[data-bgenre="0"]') === 'spot');
 
   ok('без помилок у консолі', !errs.length, errs.join(' | '));
   await b.close();

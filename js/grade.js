@@ -13,14 +13,16 @@
   ];
 
   /**
-   * g — середня ймовірність вгадати (ТЗ § 6): «Обери правильно» — середнє (1 / кількість варіантів) по словах,
-   * «Знайди помилку» — 1/3, «Впиши літеру» — 0.
+   * g — середня ймовірність вгадати (ТЗ § 6) по питаннях контрольної; ймовірність для питання дає
+   * його жанр (P.genres): «Обери правильно» — 1 / кількість варіантів, «Знайди помилку» — 1/3, «Впиши літеру» — 0.
+   * Питання без жанру (записи до 2.6) — жанр defGenre або «Обери правильно».
    */
-  function guessRate(words, genre) {
-    if (genre === 'spot') return 1 / 3;
-    if (genre === 'type') return 0;
-    if (!words || !words.length) return 0.5;
-    return words.reduce(function (s, w) { return s + 1 / Math.max(2, (w.options || []).length || 2); }, 0) / words.length;
+  function guessRate(questions, defGenre) {
+    if (!questions || !questions.length) return 0.5;
+    return questions.reduce(function (s, q) {
+      var d = P.genres.get(q.genre || defGenre) || P.genres.get('choose');
+      return s + d.g(q);
+    }, 0) / questions.length;
   }
 
   /**

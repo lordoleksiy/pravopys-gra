@@ -741,6 +741,35 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
 .pick-list li { padding: 4px 0; }
 .pick-list label { display: flex; gap: 8px; align-items: baseline; }
 .pick-word { font-weight: 700; font-size: 18px; }
+/* «Нова контрольна» (§ 9.5): кроки, блоки «жанр × кількість», набір слів */
+.builder .kicker { margin: 0 0 4px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink2); }
+.field-row { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.field-row .field { flex: 1 1 140px; }
+.radio-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.radio-off { opacity: .55; }
+.sub-form { padding-left: 26px; }
+.bblock { border: var(--line); border-radius: var(--r-field); padding: 10px 12px; margin: 0 0 12px; }
+.bblock-head { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.bblock-head select { flex: 1 1 auto; min-width: 0; min-height: 40px; font: inherit; }
+.bblock-head input { width: 52px; flex: none; min-height: 40px; font: inherit; }
+.bblock .hint { margin: 6px 0; }
+.bwords { list-style: none; margin: 0 0 6px; padding: 0; max-height: 340px; overflow-y: auto; }
+.bw { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e2e1da; }
+.bw-main { flex: 1 1 auto; min-width: 0; }
+.bw-main small { color: var(--ink2); }
+.bw-main .btn-sm { display: block; margin-top: 4px; }
+.bw-acts { flex: none; display: flex; gap: 6px; }
+.bw-warn .bw-mark { color: var(--red, #D93A3A); }
+.bw-bad { color: var(--ink2); text-decoration: line-through; }
+.icon-btn { min-width: 36px; min-height: 36px; border: 1px solid #c9c8c1; border-radius: 8px; background: transparent; font: inherit; cursor: pointer; color: var(--ink); }
+.icon-btn.icon-on { background: var(--ink); color: var(--bg, #fff); }
+.btn.btn-sm { min-height: 36px; padding: 4px 10px; font-size: 14px; }
+.b-picker .pick-list li { display: flex; gap: 8px; align-items: baseline; }
+.b-total { margin: 12px 0; }
+.b-preview { padding: 10px 14px; margin-bottom: 12px; }
+.b-preview h3 { margin: 0 0 6px; font-size: 16px; }
+.b-preview ol { margin: 0; padding-left: 22px; }
+.quiz-clock { font-variant-numeric: tabular-nums; font-weight: 700; }
 .word-item { padding: 10px 0; border-bottom: 1px solid #c9c8c1; }
 .word-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
 .word-note { margin: 6px 0 0; font-size: 15px; }

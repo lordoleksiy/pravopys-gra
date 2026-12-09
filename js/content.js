@@ -31,17 +31,17 @@
     topics: ['id', 'title', 'color', 'illustration', 'order', 'paragraphs', 'example'],
     rules: ['id', 'topic', 'title', 'text', 'examples', 'paragraph', 'example'],
     words: ['id', 'topic', 'display', 'options', 'answer', 'full', 'ruleId', 'paragraph',
-      'isException', 'explanation', 'emoji', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example'],
-    tests: ['id', 'title', 'topics', 'wordIds', 'size', 'genre', 'className', 'createdAt', 'example']
+      'isException', 'explanation', 'emoji', 'autoCheck', 'autoNote', 'verified', 'verifiedAt', 'example', 'kind', 'data'],
+    // plan (ТЗ 2.6) — єдиний формат «що питати»; topics/wordIds/size/genre — зведення для фільтрів і старих версій.
+    tests: ['id', 'title', 'topics', 'wordIds', 'size', 'genre', 'className', 'createdAt', 'example', 'plan']
   };
   // Без цих стовпців лист не наш (gviz на неіснуючий лист віддає перший лист Таблиці).
   var REQUIRED = { topics: ['id', 'title'], rules: ['id', 'topic', 'text'], words: ['id', 'display', 'answer'], tests: ['id', 'wordids'] };
-  // Жанри контрольної вчителя (ТЗ § 4.1, § 9.1); «Швидкий раунд» — лише тренування.
-  var QUIZ_GENRES = ['choose', 'spot', 'type'];
   var ID_PREFIX = { topics: 't-', rules: 'r-', words: 'w-', tests: 'q-' };
   // Поля, у яких апостроф не виправляємо (ідентифікатори й адреси).
   var NO_APOS_FIX = { id: 1, topic: 1, topics: 1, ruleId: 1, wordIds: 1, color: 1, illustration: 1, order: 1, size: 1,
-    autoCheck: 1, verified: 1, emoji: 1, genre: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1 };
+    autoCheck: 1, verified: 1, emoji: 1, genre: 1, verifiedAt: 1, createdAt: 1, example: 1, isException: 1,
+    kind: 1, data: 1, plan: 1 };
 
   /* ---------- утиліти ---------- */
 
@@ -340,6 +340,8 @@
         answer: (w.answer === '-' || w.answer === '–') ? NOTHING : w.answer, full: w.full,
         ruleId: w.ruleId, paragraph: w.paragraph, isException: parseBool(w.isException),
         explanation: w.explanation, emoji: cleanEmoji(w.emoji).value, own: own, row: o.row, where: originLabel(o),
+        // kind — форма матеріалу (§ 9.1): порожньо = word; data — JSON для жанрів, яким мало display/options/answer.
+        kind: String(w.kind || '').trim().toLowerCase() || 'word', data: w.data || '',
         autoCheck: own ? String(w.autoCheck || '').toLowerCase() : 'ok',
         autoNote: own ? w.autoNote || '' : '',
         verified: own ? parseBool(w.verified) : true,
@@ -371,8 +373,10 @@
       if (w.options.length === 3) s.threeOpt++;
     });
 
-    // tests (контрольні вчителя, ТЗ § 9.1)
+    // tests (контрольні вчителя, ТЗ § 9.1): план із блоків «жанр × кількість» із затвердженим набором слів.
     var tests = [];
+    var admittedOf = function (w) { return w.admitted || c.allowUnverifiedInGraded; };
+    var wordOf = function (id) { return wordsById[id] || null; };
     merged.tests.forEach(function (q) {
       var o = q.__origin, bad = [];
       var tIds = splitList(q.topics, ';'), wIds = splitList(q.wordIds, ';');
@@ -380,22 +384,40 @@
       if (!(size >= 1)) size = wIds.length || c.quizSize;
       // Перелік слів: кожен учень отримує size слів з нього; size не більший за перелік (ТЗ § 9.5).
       if (wIds.length) size = Math.min(size, wIds.length);
+      var genre = String(q.genre || '').trim().toLowerCase() || 'choose';
+      var plan = q.plan ? P.genres.parsePlan(q.plan) : null;
+      if (q.plan && !plan) bad.push('plan не читається');
+      var legacy = !plan;
+      if (legacy) {
+        // Рядок без plan (до 2.6) — один блок: genre, count = size, items = wordIds (порожньо — допущені слова topics),
+        // fixed = wordIds, якщо їх рівно size. Вибірка як раніше: кілька тем — порівну з кожної.
+        var items = wIds.length ? wIds : words.filter(function (w) { return tIds.indexOf(w.topic) >= 0 && admittedOf(w); })
+          .map(function (w) { return w.id; });
+        plan = { blocks: [{ genre: P.genres.get(genre) ? genre : 'choose', count: size, items: items,
+          fixed: wIds.length && wIds.length === size ? wIds.slice() : [] }] };
+        if (!wIds.length && tIds.length > 1) plan.blocks[0].topics = tIds;
+      } else {
+        // Набір заморожено: слово, видалене з банку, випадає з набору (готовність — нижче).
+        var all = [];
+        plan.blocks.forEach(function (bl) { bl.items.forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); }); });
+        wIds = all;
+        size = P.genres.planSize(plan);
+        genre = plan.blocks[0].genre;
+        if (!tIds.length) all.forEach(function (id) { var w = wordsById[id]; if (w && tIds.indexOf(w.topic) < 0) tIds.push(w.topic); });
+      }
       var missingT = tIds.filter(function (id) { return !topicsById[id]; });
-      var missingW = wIds.filter(function (id) { return !wordsById[id]; });
+      var missingW = legacy ? wIds.filter(function (id) { return !wordsById[id]; }) : [];
       if (!tIds.length && !wIds.length) bad.push('немає тем і слів');
       if (missingT.length) bad.push('немає тем: ' + missingT.join(', '));
       if (missingW.length) bad.push('немає слів: ' + missingW.join(', '));
-      var pool = wIds.length ? wIds.map(function (id) { return wordsById[id]; }).filter(Boolean)
-        : words.filter(function (w) { return tIds.indexOf(w.topic) >= 0; });
-      var have = pool.filter(function (w) { return w.admitted; }).length;
-      var need = size;
+      var rd = P.genres.readiness(plan, wordOf, admittedOf);
       if (bad.length) err(o, bad.join('; '));
+      else if (!legacy && !rd.ready) warn(o, 'контрольна «' + (q.title || q.id) + '» не готова: ' + rd.problems.join('; '));
       tests.push({
         id: q.id, title: q.title || 'Контрольна', topics: tIds, wordIds: wIds, size: size,
-        // Жанр контрольної (ТЗ § 4.1): choose за замовчуванням, також для порожнього чи невідомого.
-        genre: QUIZ_GENRES.indexOf(String(q.genre || '').trim().toLowerCase()) >= 0 ? String(q.genre).trim().toLowerCase() : 'choose',
+        genre: genre, plan: plan, hasPlan: !legacy, problems: rd.problems,
         className: q.className || '', createdAt: q.createdAt || '', row: o.row, where: originLabel(o),
-        have: have, need: need, ready: !bad.length && have >= need && need > 0
+        have: rd.have, need: rd.need, ready: !bad.length && rd.ready && rd.need > 0
       });
     });
 

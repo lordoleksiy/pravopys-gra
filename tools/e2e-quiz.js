@@ -62,6 +62,11 @@ const lastPost = name => posts.filter(x => x.get(E('name')) === name).pop();
       if (m === 'GET' && /\?fields=sheets/.test(u)) return r.fulfill({ json: { sheets: Object.keys(GID).map(t => ({ properties: { sheetId: GID[t], title: t, index: GID[t] } })) } });
       let mm;
       if (m === 'GET' && (mm = /values\/(\w+)!A1:AZ5000/.exec(u))) return r.fulfill({ json: { values: SHEET[mm[1]] || [] } });
+      if (m === 'POST' && /values:batchUpdate/.test(u)) {
+        // Нова контрольна (§ 9.5): нові слова й рядок tests одним записом.
+        JSON.parse(req.postData()).data.forEach(d => { const k = /^(\w+)!A(\d+)/.exec(d.range); if (k && SHEET[k[1]]) d.values.forEach((row, i) => { SHEET[k[1]][+k[2] - 1 + i] = row; }); });
+        return r.fulfill({ json: {} });
+      }
       if (m === 'PUT' && (mm = /values\/tests!A(\d+)/.exec(u))) {
         const rows = JSON.parse(req.postData()).values;
         rows.forEach((row, i) => { SHEET.tests[+mm[1] - 1 + i] = row; });
@@ -221,12 +226,20 @@ const lastPost = name => posts.filter(x => x.get(E('name')) === name).pop();
 
   await t.click('[data-tab=tests]');
   await t.click('text=Нова контрольна');
-  await t.check('input[name=b-mode][value=list]');
-  const checked = await t.$$eval('[data-bword]:checked', xs => xs.length);
-  ok('«з мого переліку»: спершу вибрано всі слова теми, підпис про вибірку', checked === 20 && /Кожен учень отримає 12 випадкових слів із 20 вибраних/.test(await t.textContent('.builder')), String(checked));
-  for (let i = 0; i < 8; i++) await t.click('[data-bword]:checked >> nth=0');
-  ok('перелік не більший за кількість — підказка', /більше слів, ніж «Кількість»/.test(await t.textContent('.builder')));
-  await t.click('[data-bword]:not(:checked) >> nth=0');
+  // Процес § 9.5: «легше» — лише «Обери правильно»; набір блоку — до 3 × 12 кандидатів (у темі 20).
+  await t.check('input[name=b-level][value=easy]');
+  await t.click('#b-next1');
+  await t.waitForSelector('.bblock');
+  const checked = await t.$$eval('.bw', xs => xs.length);
+  ok('пропозиція: один блок «Обери правильно» × 12 з набором 20 слів', (await t.$$('.bblock')).length === 1 &&
+    await t.inputValue('[data-bcount="0"]') === '12' && checked === 20, String(checked));
+  for (let i = 0; i < 8; i++) await t.click('[data-bdel] >> nth=0');
+  ok('набір 12 із 12 — ще готово', !(await t.isDisabled('#b-next2')));
+  await t.click('[data-bdel] >> nth=0');
+  ok('набір 11 < 12 — «замало перевірених слів: 11 із 12», [Далі] вимкнено', /замало перевірених слів: 11 із 12/.test(await t.textContent('.builder')) && await t.isDisabled('#b-next2'));
+  await t.click('[data-bpick="0"]');
+  await t.click('[data-badd] >> nth=0'); await t.click('[data-badd] >> nth=0');
+  await t.click('#b-next2');
   await t.click('#b-save');
   await t.waitForSelector('.test-list', { timeout: 10000 }); await t.waitForTimeout(300);
   const row = SHEET.tests[SHEET.tests.length - 1];

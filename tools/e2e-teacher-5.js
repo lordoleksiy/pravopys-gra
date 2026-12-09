@@ -124,7 +124,9 @@ const posts = [];
   await page.click('text=Нова контрольна');
   await page.click('#b-alltopics');
   const on = await page.$$eval('[data-btopic]:checked', xs => xs.length);
-  ok('«Усі теми — підсумкова» вибирає всі теми й назву', on === 4 && /^Підсумкова, /.test(await page.inputValue('#b-title')), on + ' ' + await page.inputValue('#b-title'));
+  await page.click('#b-next1'); await page.waitForSelector('.bblock');
+  const h2 = await page.textContent('.builder h2');
+  ok('«Усі теми — підсумкова» вибирає всі теми й назву', on === 4 && /^Підсумкова, /.test(h2), on + ' ' + h2);
 
   // учень: підсумкова контрольна — порівну з кожної теми, words у Формі
   const st = await ctx.newPage();
@@ -144,7 +146,7 @@ const posts = [];
   const p = posts.map(x => new URLSearchParams(x)).find(x => x.get('entry.1') === 'Учень Підсумковий');
   ok('у Форму йде поле «Слова контрольної»', !!p && p.get('entry.13') === ids.join(';'), p ? p.get('entry.13') : 'no post');
   // теж через стару логіку вибірки: однотемна контрольна не змінилась
-  const one = await st.evaluate(() => window.Pravopys.game.sampleTopics(window.Pravopys.content.wordsOf('apostrophe'), ['apostrophe', 'doubling'], 12, 0.3).length);
+  const one = await st.evaluate(() => window.Pravopys.genres.sampleTopics(window.Pravopys.content.wordsOf('apostrophe'), ['apostrophe', 'doubling'], 12, 0.3).length);
   ok('sampleTopics добирає з інших тем, якщо в пулі лише одна', one === 12, String(one));
 
   ok('без помилок у консолі', !errs.length, errs.join(' | '));
