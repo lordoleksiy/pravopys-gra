@@ -26,7 +26,7 @@
     results: null, resultsError: '', resultsLoading: false, resultsAt: 0,
     filters: { className: '', quiz: '', topic: '', all: false },
     checking: false, checkedOk: false,
-    builder: null,    // конструктор контрольної: { id?, title, topics, size, manual, wordIds, error }
+    builder: null,    // конструктор контрольної: { id?, title, topics, size, mode, wordIds, error }
     openTest: '',     // id контрольної з розгорнутим посиланням / QR
     wordForm: null,   // форма «Додати слово»
     aiForm: null,     // ШІ-помічник: { topic, count, wish, key, items, error }
@@ -264,8 +264,35 @@
   }
 
   /** Справжні результати учнів (без тестових записів кабінету). */
+  /**
+   * Записи учнів без тестових. Одна спроба могла прийти кількома записами (sendBeacon, незавершена,
+   * потім завершена — ТЗ § 7.4.1): лишаємо найповніший, «завершено» має перевагу.
+   */
   function realResults() {
-    return (T.results || []).filter(function (r) { return r.mode !== 'test' && r.mode !== 'ping'; });
+    var best = {}, out = [];
+    function answered(r) { return r.words ? String(r.words).split(';').filter(Boolean).length : 0; }
+    function better(a, b) {
+      var ca = a.status !== 'unfinished', cb = b.status !== 'unfinished';
+      if (ca !== cb) return ca;
+      var d = answered(a) - answered(b);
+      return d ? d > 0 : String(a.createTime) > String(b.createTime);
+    }
+    (T.results || []).forEach(function (r) {
+      if (r.mode === 'test' || r.mode === 'ping') return;
+      if (!r.attempt) { out.push(r); return; }
+      var k = normName(r.name) + '|' + (r.quiz || r.topic) + '|' + r.attempt;
+      if (!best[k] || better(r, best[k])) best[k] = r;
+    });
+    Object.keys(best).forEach(function (k) { out.push(best[k]); });
+    return out.sort(function (a, b) { return String(b.createTime).localeCompare(String(a.createTime)); });
+  }
+
+  /** «не завершено (7 з 12)» і виходи зі сторінки (ТЗ § 7.4). */
+  function stateOf(r) {
+    var s = r.status === 'unfinished'
+      ? '<span class="chip chip-warn">не завершено (' + String(r.words || '').split(';').filter(Boolean).length + ' з ' + esc(r.total || '') + ')</span>' : '';
+    var n = parseInt(r.leaves, 10) || 0;
+    return s + (n ? (s ? ' ' : '') + '<span title="Скільки разів учень виходив зі сторінки під час контрольної">виходів: ' + n + '</span>' : '');
   }
 
   /** Картка «3 кроки» (ТЗ § 3, § 5.8) — доки немає жодного результату. */
@@ -312,7 +339,8 @@
       return '<li class="test-item card">' +
         '<div class="test-head"><b>' + esc(q.title) + '</b>' +
         '<small>' + q.size + ' ' + P.ui.plural(q.size, 'слово', 'слова', 'слів') +
-        (q.wordIds.length ? ' (вибрані)' : ', ' + q.topics.map(topicTitle).map(esc).join(', ')) +
+        (q.wordIds.length > q.size ? ' з ' + q.wordIds.length + ' вибраних, у кожного свої' : q.wordIds.length ? ' (вибрані)' :
+          ', ' + q.topics.map(topicTitle).map(esc).join(', ')) +
         (q.createdAt ? ' · ' + esc(q.createdAt) : '') + (n != null ? ' · результатів: ' + n : '') + '</small>' +
         (q.ready ? '' : '<span class="chip chip-warn">Замало перевірених слів: ' + q.have + ' із ' + q.need + '</span>') + '</div>' +
         '<div class="btn-row btn-row-sm">' +
@@ -395,7 +423,7 @@
     P.content.tests().forEach(function (q) {
       if (!q.wordIds.some(function (x) { return gone[x]; })) return;
       var left = q.wordIds.filter(function (x) { return !gone[x]; });
-      if (left.length) res.patches[q.id] = { wordIds: left.join(';'), size: String(left.length) };
+      if (left.length) res.patches[q.id] = { wordIds: left.join(';'), size: String(Math.min(q.size, left.length)) };
       else res.drop.push(q.id);
       res.titles.push(q.title);
     });
@@ -479,10 +507,11 @@
     var topics = P.content.topics();
     T.builder = q ? {
       id: copy ? '' : q.id, title: copy ? q.title + ' (копія)' : q.title, topics: q.topics.slice(),
-      size: q.size, manual: q.wordIds.length > 0, wordIds: q.wordIds.slice(), className: q.className, autoTitle: false, error: ''
+      size: q.size, mode: !q.wordIds.length ? 'random' : q.wordIds.length > q.size ? 'list' : 'same',
+      wordIds: q.wordIds.slice(), className: q.className, autoTitle: false, error: ''
     } : {
       id: '', title: '', topics: topics.length ? [topics[0].id] : [], size: P.content.cfg().quizSize,
-      manual: false, wordIds: [], className: className(), autoTitle: true, error: ''
+      mode: 'random', wordIds: [], className: className(), autoTitle: true, error: ''
     };
     if (T.builder.autoTitle) T.builder.title = defaultTitle(T.builder.topics);
     T.note = '';
@@ -491,6 +520,21 @@
 
   function builderPool(b) {
     return P.content.state.data.words.filter(function (w) { return w.admitted && b.topics.indexOf(w.topic) >= 0; });
+  }
+
+  /** Підказки під переліком слів (ТЗ § 9.5). */
+  function builderHint(b, pool) {
+    var n = b.wordIds.length;
+    if (b.mode === 'same') return '<p class="hint">Усі учні отримають ці ' + n + ' ' + P.ui.plural(n, 'слово', 'слова', 'слів') + ' в різному порядку.</p>';
+    if (b.mode === 'random') {
+      return '<p class="hint">Перевірених слів у вибраних темах: ' + pool.length + '.</p>' +
+        (pool.length < b.size ? '<p class="t-msg">Замало перевірених слів: ' + pool.length + ' із ' + b.size + '. Зменште кількість або додайте теми.</p>' : '');
+    }
+    if (n <= b.size) return '<p class="t-msg">Виберіть більше слів, ніж «Кількість»: зараз ' + n + ' із ' + b.size + '.</p>';
+    var ex = b.wordIds.filter(function (id) { var w = P.content.word(id); return w && w.isException; }).length;
+    return '<p class="hint">Кожен учень отримає ' + b.size + ' ' + P.ui.plural(b.size, 'випадкове слово', 'випадкові слова', 'випадкових слів') +
+      ' із ' + n + ' вибраних.</p>' +
+      (ex < Math.ceil(b.size * 0.3) ? '<p class="hint">Додайте винятків, щоб у кожного були складні слова.</p>' : '');
   }
 
   function builderHtml() {
@@ -502,26 +546,27 @@
         '<input type="checkbox" data-btopic="' + esc(t.id) + '"' + (on ? ' checked' : '') + '> ' + esc(t.title) +
         ' <small>' + n + '</small></label>';
     }).join('');
-    var words = b.manual ? '<div class="pick-head"><span>Вибрано: <b>' + b.wordIds.length + '</b> з ' + pool.length + '</span>' +
-      '<button class="btn btn-milk" type="button" id="b-random">Вибрати випадково</button></div>' +
+    var picking = b.mode !== 'random';
+    var words = picking ? '<div class="pick-head"><span>Вибрано: <b>' + b.wordIds.length + '</b> з ' + pool.length + '</span>' +
+      (b.mode === 'same' ? '<button class="btn btn-milk" type="button" id="b-random">Вибрати випадково</button>' : '') + '</div>' +
       '<ul class="pick-list">' + pool.map(function (w) {
         return '<li><label><input type="checkbox" data-bword="' + esc(w.id) + '"' + (b.wordIds.indexOf(w.id) >= 0 ? ' checked' : '') + '> ' +
           '<span class="pick-word">' + P.ui.wordFull(w) + '</span> <small>' + esc(topicTitle(w.topic)) +
           (w.isException ? ' · виняток' : '') + (w.own ? ' · ваше' : '') + '</small></label></li>';
       }).join('') + '</ul>' : '';
-    var enough = b.manual ? b.wordIds.length > 0 : pool.length >= b.size;
+    function radio(v, label) {
+      return '<label class="radio"><input type="radio" name="b-mode" value="' + v + '"' + (b.mode === v ? ' checked' : '') + '> ' + label + '</label>';
+    }
     return '<section class="card tsec builder"><h2>' + (b.id ? 'Змінити контрольну' : 'Нова контрольна') + '</h2>' +
       '<label class="field"><span>Назва</span><input id="b-title" maxlength="80" value="' + esc(b.title) + '"></label>' +
       '<fieldset class="field"><legend>Теми</legend><div class="tchips">' + chips + '</div>' +
       '<button class="link-btn" type="button" id="b-alltopics">Усі теми — підсумкова контрольна</button></fieldset>' +
-      (b.manual ? '' : '<label class="field"><span>Кількість слів (6–30)</span><input id="b-size" type="number" min="6" max="30" value="' + b.size + '"></label>') +
+      (b.mode === 'same' ? '' : '<label class="field"><span>Кількість слів (6–30)</span><input id="b-size" type="number" min="6" max="30" value="' + b.size + '"></label>') +
       '<fieldset class="field"><legend>Слова</legend>' +
-      '<label class="radio"><input type="radio" name="b-mode" value="random"' + (b.manual ? '' : ' checked') + '> випадково для кожного учня</label>' +
-      '<label class="radio"><input type="radio" name="b-mode" value="manual"' + (b.manual ? ' checked' : '') + '> вибрати вручну (усі отримають ті самі слова)</label></fieldset>' +
-      words +
-      '<p class="hint">' + (b.manual ? 'У контрольній буде ' + b.wordIds.length + ' ' + P.ui.plural(b.wordIds.length, 'слово', 'слова', 'слів') + '.' :
-        'Перевірених слів у вибраних темах: ' + pool.length + '.') + '</p>' +
-      (!enough && !b.manual ? '<p class="t-msg">Замало перевірених слів: ' + pool.length + ' із ' + b.size + '. Зменште кількість або додайте теми.</p>' : '') +
+      radio('random', 'випадково з тем для кожного учня') +
+      radio('list', 'випадково з мого переліку для кожного учня') +
+      radio('same', 'однакові слова для всіх') + '</fieldset>' +
+      words + builderHint(b, pool) +
       (b.error ? '<p class="t-msg" role="alert">' + esc(b.error) + '</p>' : '') +
       '<div class="btn-row"><button class="btn btn-primary" type="button" id="b-save"' + (T.working ? ' disabled' : '') + '>Зберегти</button>' +
       '<button class="btn btn-milk" type="button" id="b-cancel">Скасувати</button></div></section>';
@@ -548,8 +593,12 @@
     });
     all('input[name="b-mode"]').forEach(function (r) {
       r.addEventListener('change', function () {
-        b.manual = r.value === 'manual' && r.checked;
-        if (b.manual && !b.wordIds.length) randomPick(b);
+        if (!r.checked) return;
+        var was = b.mode;
+        b.mode = r.value;
+        // Перелік — спершу всі слова тем (вчитель знімає зайві); однакові для всіх — випадкові size слів.
+        if (b.mode === 'list' && (was !== 'list' || !b.wordIds.length)) b.wordIds = builderPool(b).map(function (w) { return w.id; });
+        if (b.mode === 'same' && (was !== 'same' || !b.wordIds.length)) randomPick(b);
         draw();
       });
     });
@@ -565,7 +614,8 @@
     on('b-alltopics', 'click', function () {
       b.topics = P.content.topics().map(function (t) { return t.id; });
       if (b.autoTitle) b.title = 'Підсумкова, ' + defaultTitle([]).split(', ').pop();
-      if (b.manual) randomPick(b);
+      if (b.mode === 'same') randomPick(b);
+      if (b.mode === 'list') b.wordIds = builderPool(b).map(function (w) { return w.id; });
       draw();
     });
     on('b-cancel', 'click', function () { T.builder = null; draw(); });
@@ -584,13 +634,14 @@
     b.title = String(b.title || '').trim() || defaultTitle(b.topics);
     b.error = '';
     if (!b.topics.length) b.error = 'Виберіть хоча б одну тему.';
-    else if (b.manual && !b.wordIds.length) b.error = 'Виберіть хоча б одне слово.';
-    else if (!b.manual && builderPool(b).length < b.size) b.error = 'Замало перевірених слів: ' + builderPool(b).length + ' із ' + b.size + '.';
+    else if (b.mode === 'same' && !b.wordIds.length) b.error = 'Виберіть хоча б одне слово.';
+    else if (b.mode === 'list' && b.wordIds.length <= b.size) b.error = 'Виберіть більше слів, ніж «Кількість»: зараз ' + b.wordIds.length + ' із ' + b.size + '.';
+    else if (b.mode === 'random' && builderPool(b).length < b.size) b.error = 'Замало перевірених слів: ' + builderPool(b).length + ' із ' + b.size + '.';
     if (b.error) { draw(); return; }
     var id = b.id || P.util.newId('tests');
     var row = {
-      id: id, title: b.title, topics: b.topics.join(';'), wordIds: b.manual ? b.wordIds.join(';') : '',
-      size: String(b.manual ? b.wordIds.length : b.size), className: b.className || '', example: 'FALSE'
+      id: id, title: b.title, topics: b.topics.join(';'), wordIds: b.mode === 'random' ? '' : b.wordIds.join(';'),
+      size: String(b.mode === 'same' ? b.wordIds.length : b.size), className: b.className || '', example: 'FALSE'
     };
     var editing = !!b.id;
     if (!editing) row.createdAt = today();
@@ -599,7 +650,7 @@
       return w.then(function () {
         return refreshUntil(function () {
           var q = P.content.test(id);
-          return q && q.title === row.title && q.wordIds.join(';') === row.wordIds;
+          return q && q.title === row.title && q.wordIds.join(';') === row.wordIds && String(q.size) === row.size;
         });
       }).then(function () {
         T.builder = null;
@@ -660,7 +711,7 @@
 
     var rows = realResults();
     if (!rows.length) {
-      return top + '<p class="empty">Результатів ще немає. Покажіть учням QR (вкладка «Контрольні») — після контрольної вони натиснуть «Надіслати вчителю».</p>';
+      return top + '<p class="empty">Результатів ще немає. Покажіть учням QR (вкладка «Контрольні») — результат кожної контрольної прийде сюди сам.</p>';
     }
     var classes = {}, quizzes = {}, topics = {};
     rows.forEach(function (r) {
@@ -692,6 +743,7 @@
       // Оцінка й код — поруч з імʼям, щоб на телефоні їх було видно без прокрутки таблиці.
       return '<tr><td>' + esc(r.name || '') + '</td><td class="num"><b>' + esc(r.score || '') + '</b></td>' +
         '<td class="num">' + code + '</td><td class="num">' + (r.correct ? esc(r.correct) + ' з ' + esc(r.total || '') : esc(r.total || '')) + '</td>' +
+        '<td>' + stateOf(r) + '</td>' +
         '<td>' + esc(r.className || '') + '</td><td>' + esc(whatOf(r)) + '</td><td class="num">' + esc(r.attempt || '') + '</td>' +
         '<td>' + esc(P.ui.fmtTime(r.createTime)) + '</td></tr>';
     }).join('');
@@ -699,8 +751,8 @@
       '<p class="hint">Записів: ' + shown.length + (shown.length !== rows.length ? ' з ' + rows.length : '') +
       '. ✓ — код перевірки збігається. Оцінка враховує вгадування (ТЗ § 6); остаточну оцінку виставляєте ви.</p>' +
       '<div class="table-wrap"><table class="ttable res-table"><thead><tr><th>Імʼя</th><th class="num">Оцінка</th><th class="num">Код</th>' +
-      '<th class="num">Правильно</th><th>Клас</th><th>Контрольна / тема</th><th class="num">Спроба</th><th>Дата</th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="8">За цим фільтром результатів немає.</td></tr>') +
+      '<th class="num">Правильно</th><th>Стан</th><th>Клас</th><th>Контрольна / тема</th><th class="num">Спроба</th><th>Дата</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="9">За цим фільтром результатів немає.</td></tr>') +
       '</tbody></table></div>';
   }
 
@@ -793,7 +845,7 @@
     settingsP.then(function (s) {
       if (!s) throw new Error('Лист settings порожній. Натисніть «Перевірити все» на вкладці «Налаштування».');
       T.ws.settings = s;
-      // Старі Форми без поля «Слова контрольної»: тихо додаємо його (потрібне для «Помилок класу»).
+      // Старі Форми без нових полів («Слова контрольної», «Стан», «Виходів зі сторінки»): тихо додаємо їх.
       P.google.upgradeForm(T.ws).then(function (ns) { if (ns) T.ws.settings = ns; }, function () {});
       return P.google.responses(s.formId || T.ws.formId, s);
     }).then(function (list) {

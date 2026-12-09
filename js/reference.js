@@ -42,7 +42,11 @@
           '</li>';
       }).join('') + '</ul></section>' : '';
 
-    var quizBtn = quiz.ok
+    var aq = P.game.activeQuiz();
+    var quizBtn = aq && aq.key === 'topic:' + t.id
+      ? '<a class="btn btn-primary btn-mode" href="' + P.game.quizHref(aq) + '">Продовжити контрольну<small>' +
+        aq.answers.length + ' з ' + aq.words.length + '</small></a>'
+      : quiz.ok
       ? '<a class="btn btn-primary btn-mode" href="#/play/quiz/' + encodeURIComponent(t.id) + '">Контрольна<small>оцінка вчителю</small></a>'
       : '<button class="btn btn-primary btn-mode" type="button" disabled aria-describedby="quiz-hint">Контрольна<small>оцінка вчителю</small></button>';
     var weak = P.progress.weak();

@@ -4,6 +4,10 @@
  *   quiz     — контрольна за темою (12 слів, оцінка 1–12) або контрольна вчителя (#/test/:id)
  *   fix      — «Виправити помилки»: лише слова з помилками, без оцінки
  * Урок на проекторі — після MVP (ТЗ § 5.6, § 16).
+ *
+ * Надійна контрольна (ТЗ § 7.4.1–7.4.2): активна контрольна живе в localStorage після кожної
+ * відповіді; перезахід продовжує її; після останнього слова й під час виходу вона сама йде в outbox;
+ * незавершену закриває sweep() через 30 хв або sendBeacon на pagehide.
  */
 (function (P) {
   'use strict';
@@ -18,6 +22,7 @@
 
   var G = null; // поточна гра
   var fixIds = null; // слова для «Виправити помилки» з щойно завершеної гри
+  var STALE_MS = 30 * 60 * 1000; // незавершена контрольна закривається через 30 хв від останньої відповіді
 
   /* ---------- вибірка слів ---------- */
 
@@ -108,6 +113,7 @@
     var c = P.content.cfg();
 
     if (mode === 'quiz') {
+      if (resumeIfActive(ctx.key, setScreen, el)) return;
       var q = P.content.canQuiz(t.id);
       if (!q.ok) {
         stub(ctx, setScreen, '<div class="card notice"><p>Для контрольної потрібно ≥ ' + q.need +
@@ -152,6 +158,7 @@
 
   /** #/test/:id — контрольна вчителя (ТЗ § 4, § 5.2). */
   function startTest(el, testId, setScreen) {
+    if (resumeIfActive('test:' + testId, setScreen, el)) return;
     var q = P.content.test(testId), st = P.content.state;
     var first = q && P.content.topic(q.topics[0] || ((P.content.word(q.wordIds[0]) || {}).topic));
     var ctx = { topic: first || P.content.topics()[0] || { id: '', hex: '#2457E6', on: '#FFFFFF' },
@@ -170,9 +177,11 @@
     var c = P.content.cfg();
     ctx.pick = function () {
       if (q.wordIds.length) {
-        // Слова вибрані вручну: усі отримують ті самі слова в різному порядку.
-        return shuffle(q.wordIds.map(function (id) { return P.content.word(id); })
-          .filter(function (w) { return w && (w.admitted || c.allowUnverifiedInGraded); }));
+        // Перелік учителя: якщо він більший за кількість — кожен учень отримує свою вибірку з нього,
+        // інакше всі отримують ті самі слова в різному порядку (ТЗ § 4, § 9.5).
+        var list = q.wordIds.map(function (id) { return P.content.word(id); })
+          .filter(function (w) { return w && (w.admitted || c.allowUnverifiedInGraded); });
+        return list.length > q.size ? sample(list, q.size, c.exceptionShare, null, { preferThree: true }) : shuffle(list);
       }
       var pool = P.content.state.data.words.filter(function (w) {
         return q.topics.indexOf(w.topic) >= 0 && (w.admitted || c.allowUnverifiedInGraded);
@@ -211,6 +220,9 @@
         return;
       }
       P.progress.saveProfile({ name: name, className: cls });
+      // Інша незакінчена контрольна закривається як є, перш ніж почати нову.
+      var old = activeQuiz();
+      if (old) closeQuiz(old, 'unfinished');
       begin(el, ctx, setScreen, { name: name, className: cls }, ctx.pick());
     });
     if (!prof.name) form.elements.name.focus();
@@ -227,8 +239,157 @@
       locked: false, name: who.name || '', className: who.className || '', streak: 0,
       version: P.content.version(), startedAt: Date.now()
     };
+    if (MODES[ctx.mode].graded) {
+      G.quiz = {
+        key: ctx.key, quizId: ctx.quizId || '', topicId: ctx.topic.id, title: ctx.title, back: ctx.back,
+        topicIds: ctx.topicIds || [], name: G.name, className: G.className,
+        attempt: P.progress.nextAttempt(ctx.key || ('topic:' + ctx.topic.id)), version: G.version,
+        ws: (P.content.workspace() || {}).id || '',
+        words: words.map(snap), answers: [], startedAt: G.startedAt, lastAt: G.startedAt, leaves: 0, beaconN: -1
+      };
+      saveActive(G.quiz);
+    }
     document.addEventListener('keydown', onKey);
     renderQuestion();
+  }
+
+  /* ---------- активна контрольна (ТЗ § 7.4.1–7.4.2) ---------- */
+
+  function activeQuiz() { return P.store.get('activeQuiz', null); }
+  function saveActive(a) { P.store.set('activeQuiz', a); }
+  function clearActive() { P.store.remove('activeQuiz'); }
+
+  /** Знімок слова: контрольна продовжується й оцінюється, навіть якщо Таблиця ще не завантажилась. */
+  function snap(w) {
+    return { id: w.id, topic: w.topic, display: w.display, options: w.options.slice(), answer: w.answer, full: w.full,
+      explanation: w.explanation, paragraph: w.paragraph, emoji: w.emoji || '', isException: !!w.isException };
+  }
+
+  function quizHref(a) {
+    return a.quizId ? '#/test/' + encodeURIComponent(a.quizId) : '#/play/quiz/' + encodeURIComponent(a.topicId);
+  }
+
+  /** Продовжує активну контрольну з тим самим ключем з того самого слова. */
+  function resumeIfActive(key, setScreen, el) {
+    var a = activeQuiz();
+    if (!a || a.key !== key || !a.words || !a.words.length) return false;
+    if (a.answers.length >= a.words.length) { closeQuiz(a, 'completed'); return false; }
+    stop();
+    var t = P.content.topic(a.topicId) || { id: a.topicId, title: a.title, hex: '#2457E6', on: '#FFFFFF' };
+    var ctx = { topic: t, title: a.title, mode: 'quiz', back: a.back, topicIds: a.topicIds, quizId: a.quizId, key: a.key };
+    var streak = 0;
+    for (var k = a.answers.length - 1; k >= 0 && a.answers[k].correct; k--) streak++;
+    G = {
+      el: el, setScreen: setScreen, ctx: ctx, topic: t, mode: 'quiz', words: a.words, i: a.answers.length,
+      answers: a.answers.slice(), locked: false, name: a.name, className: a.className, streak: streak,
+      version: a.version, startedAt: a.startedAt, quiz: a
+    };
+    document.addEventListener('keydown', onKey);
+    renderQuestion();
+    return true;
+  }
+
+  /** Запис результату з активної контрольної; слова без відповіді — неправильні (ТЗ § 7.4.1). */
+  function resultOf(a, status) {
+    var byId = {};
+    a.words.forEach(function (w) { byId[w.id] = w; });
+    var correct = a.answers.filter(function (x) { return x.correct; }).length;
+    var total = a.words.length;
+    var r = {
+      id: 'r' + Date.now().toString(36), mode: 'quiz', status: status, leaves: a.leaves || 0,
+      topicId: a.topicId, topicTitle: a.title, quizId: a.quizId || '', topics: (a.topicIds || []).join(';'), back: a.back,
+      total: total, correct: correct, answered: a.answers.length,
+      wordIds: a.answers.map(function (x) { return x.wordId; }),
+      mistakes: a.answers.filter(function (x) { return !x.correct; }).map(function (x) {
+        var w = byId[x.wordId];
+        return { wordId: w.id, display: w.display, answer: w.answer, full: w.full, chosen: x.chosen,
+          explanation: w.explanation, paragraph: w.paragraph };
+      }),
+      date: P.grade.today(new Date(a.lastAt || Date.now())), ts: Date.now(), version: a.version,
+      name: a.name, className: a.className, attempt: a.attempt
+    };
+    r.g = P.grade.guessRate(a.words);
+    r.score = P.grade.grade(correct, total, r.g);
+    r.check = P.grade.checkCode({ name: r.name, quiz: r.quizId, topic: r.topicId, score: r.score, date: r.date });
+    return r;
+  }
+
+  /** Закриває контрольну: результат — в outbox (якщо є куди) і надсилається сам. */
+  function closeQuiz(a, status) {
+    var r = resultOf(a, status);
+    clearActive();
+    if (a.ws) {
+      r.outboxId = P.outbox.enqueue(payloadOf(r), a.ws).id;
+      P.outbox.flush();
+    }
+    P.progress.saveLastResult(r);
+    return r;
+  }
+
+  /** Під час відкриття сайту: контрольна без відповідей ≥ 30 хв закривається як незавершена. */
+  function sweep() {
+    var a = activeQuiz();
+    if (!a || (G && G.quiz)) return;
+    if (Date.now() - (a.lastAt || a.startedAt || 0) >= STALE_MS) closeQuiz(a, 'unfinished');
+  }
+
+  /** Вкладка закривається чи йде у фон: поточний стан летить учителю як «не завершено». */
+  function beacon() {
+    var a = activeQuiz();
+    if (!a || !a.ws || a.beaconN === a.answers.length) return;
+    if (P.outbox.beacon(payloadOf(resultOf(a, 'unfinished')), a.ws)) {
+      a.beaconN = a.answers.length;
+      saveActive(a);
+    }
+  }
+
+  /** Вихід зі сторінки під час контрольної рахується вчителю (ТЗ § 7.4.2). */
+  function countLeave() {
+    if (!G || !G.quiz || G.done) return;
+    G.quiz.leaves = (G.quiz.leaves || 0) + 1;
+    saveActive(G.quiz);
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') { countLeave(); beacon(); }
+    else if (G && G.quiz && !G.done) showLeaveNote();
+  });
+  window.addEventListener('pagehide', beacon);
+
+  function leaveNoteHtml() {
+    return G && G.quiz && G.quiz.leaves ? '<p class="leave-note" id="leave-note" role="status">Вихід зі сторінки зараховано вчителю</p>' : '';
+  }
+  function showLeaveNote() {
+    if (document.getElementById('leave-note') || !G.quiz.leaves) return;
+    var bar = document.querySelector('.play .progress');
+    if (bar) bar.insertAdjacentHTML('afterend', leaveNoteHtml());
+  }
+
+  /** «←» у контрольній: підтвердження виходу (ТЗ § 7.4.2). */
+  function askQuit(e) {
+    e.preventDefault();
+    if (document.getElementById('quit')) return;
+    var box = document.createElement('div');
+    box.className = 'quit-wrap';
+    box.innerHTML = '<div class="card quit" id="quit" role="alertdialog" aria-labelledby="quit-t">' +
+      '<p id="quit-t"><b>Вийти?</b> Контрольну буде надіслано як є.</p>' +
+      '<div class="btn-row"><button class="btn btn-primary" type="button" id="quit-stay">Продовжити</button>' +
+      '<button class="btn btn-milk" type="button" id="quit-go">Вийти й надіслати</button></div></div>';
+    document.querySelector('.play').appendChild(box);
+    var stay = document.getElementById('quit-stay');
+    stay.focus();
+    stay.addEventListener('click', function () { box.parentNode.removeChild(box); });
+    document.getElementById('quit-go').addEventListener('click', function () {
+      var r = G.result || closeQuiz(G.quiz, 'unfinished');
+      showResult(r);
+    });
+  }
+
+  function showResult(r) {
+    G.done = true;
+    stop();
+    P.game.last = r;
+    location.hash = '#/result';
   }
 
   /** Серія від 3 правильних поспіль (ТЗ § 5.4): геометрична позначка, без емодзі. */
@@ -258,7 +419,7 @@
       '<div class="play" style="' + P.ui.topicStyle(t) + '">' +
       bar(G.ctx, streakChip() + (G.i + 1) + ' / ' + n) +
       '<div class="progress" role="progressbar" aria-label="Прогрес" aria-valuemin="0" aria-valuemax="' + n +
-      '" aria-valuenow="' + G.i + '">' + segs + '</div>' +
+      '" aria-valuenow="' + G.i + '">' + segs + '</div>' + leaveNoteHtml() +
       '<div class="stage"><span class="deco deco-c" aria-hidden="true"></span><span class="deco deco-s" aria-hidden="true"></span>' +
       '<span class="deco deco-t" aria-hidden="true"></span>' +
       '<span class="mode-chip chip">' + esc(MODES[G.mode].title) + '</span>' +
@@ -274,6 +435,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.btn-answer'), function (b) {
       b.addEventListener('click', function () { answer(parseInt(b.getAttribute('data-i'), 10)); });
     });
+    if (G.quiz) document.querySelector('.play-bar .back').addEventListener('click', askQuit);
   }
 
   function answer(idx) {
@@ -286,6 +448,15 @@
     var newCard = false;
     if (correct && w.isException) newCard = P.progress.addCard(w.id);
     G.answers.push({ wordId: w.id, chosen: chosen, correct: correct });
+    var last = G.i === G.words.length - 1;
+    if (G.quiz) {
+      // Відповідь одразу в localStorage: перезахід продовжить з наступного слова, змінити її не можна.
+      G.quiz.answers = G.answers.slice();
+      G.quiz.lastAt = Date.now();
+      saveActive(G.quiz);
+      // Останнє слово: результат іде вчителю сам, без кнопки (ТЗ § 7.4.1).
+      if (last) { G.result = closeQuiz(G.quiz, 'completed'); G.done = true; }
+    }
     G.streak = correct ? G.streak + 1 : 0;
     P.progress.recordAnswer(w.id, correct);
     var count = document.querySelector('.play-count');
@@ -308,7 +479,6 @@
     wordEl.setAttribute('aria-label', 'Правильно пишемо: ' + w.full);
 
     // панель фідбеку
-    var last = G.i === G.words.length - 1;
     var panel = document.getElementById('panel');
     panel.className = 'panel panel-show ' + (correct ? 'panel-ok' : 'panel-bad');
     panel.innerHTML =
@@ -327,6 +497,7 @@
 
   function advance() {
     if (!G || !G.locked) return;
+    if (G.result) { showResult(G.result); return; }
     G.i++;
     G.locked = false;
     if (G.i >= G.words.length) finish();
@@ -345,8 +516,10 @@
     }
   }
 
+  /** Перехід на інший екран посеред контрольної рахується як вихід. */
   function stop() {
     document.removeEventListener('keydown', onKey);
+    countLeave();
     G = null;
   }
 
@@ -372,15 +545,11 @@
       date: P.grade.today(), ts: Date.now(), version: g.version,
       name: g.name, className: g.className
     };
-    if (MODES[g.mode].graded) {
-      r.g = P.grade.guessRate(g.words);
-      r.score = P.grade.grade(correct, total, r.g);
-      r.attempt = P.progress.nextAttempt(ctx.key || ('topic:' + t.id));
-      r.check = P.grade.checkCode({ name: r.name, quiz: r.quizId, topic: r.topicId, score: r.score, date: r.date });
-    } else if (g.mode === 'training') {
+    if (g.mode === 'training') {
       r.stars = P.grade.stars(correct, total);
       r.newRecord = P.progress.saveStars(t.id, r.stars);
     }
+    g.done = true;
     stop();
     P.game.last = r;
     P.progress.saveLastResult(r);
@@ -393,7 +562,8 @@
       name: r.name, className: r.className, topic: r.quizId ? r.topics : r.topicId, quiz: r.quizId || '',
       mode: 'quiz', attempt: r.attempt || 1, score: r.score, correct: r.correct, total: r.total,
       mistakes: r.mistakes.map(function (m) { return m.wordId + ' ' + m.full + ' (обрано: ' + P.ui.optionLabel(m.chosen) + ')'; }).join('; '),
-      check: r.check, version: r.version, words: (r.wordIds || []).join(';')
+      check: r.check, version: r.version, words: (r.wordIds || []).join(';'),
+      status: r.status || 'completed', leaves: r.leaves || 0
     };
   }
 
@@ -478,13 +648,15 @@
         '<div style="' + style + '">' +
         '<article class="cert" aria-label="Результат контрольної">' +
         '<div class="cert-top">' + P.ui.topicIllus(t, 'cert-illus') +
-        '<div><div class="cert-kicker">Контрольна' + (r.attempt > 1 ? ' · спроба ' + r.attempt : '') + '</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
+        '<div><div class="cert-kicker">Контрольна' + (r.attempt > 1 ? ' · спроба ' + r.attempt : '') +
+        (r.status === 'unfinished' ? ' · не завершено' : '') + '</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
         '<div class="grade-wrap"><span class="grade">' + r.score + '</span><span class="grade-of">балів<br>з 12</span></div>' +
         '<div class="level"><span class="chip chip-level">' + esc(lv.name) + ' рівень</span> <span class="level-msg">' + esc(lv.msg) + '</span></div>' +
         '<dl class="cert-meta">' +
         '<dt>Учень</dt><dd>' + esc(r.name) + (r.className ? ', ' + esc(r.className) : '') + '</dd>' +
         '<dt>Дата</dt><dd>' + esc(r.date) + '</dd>' +
-        '<dt>Правильно</dt><dd>' + r.correct + ' з ' + r.total + '</dd>' +
+        '<dt>Правильно</dt><dd>' + r.correct + ' з ' + r.total +
+        (r.status === 'unfinished' ? ' (відповідей: ' + r.answered + ')' : '') + '</dd>' +
         '<dt>Код перевірки</dt><dd class="code">' + esc(r.check) + '</dd>' +
         '<dt>Версія</dt><dd>v' + esc(r.version) + '</dd>' +
         '</dl></article>' +
@@ -558,5 +730,6 @@
     setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 2800);
   }
 
-  P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop, renderResult: renderResult, sample: sample, sampleTopics: sampleTopics, shuffle: shuffle, last: null, MODES: MODES };
+  P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop,
+    activeQuiz: activeQuiz, quizHref: quizHref, sweep: sweep, renderResult: renderResult, sample: sample, sampleTopics: sampleTopics, shuffle: shuffle, last: null, MODES: MODES };
 })(window.Pravopys = window.Pravopys || {});

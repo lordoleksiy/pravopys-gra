@@ -117,7 +117,7 @@ const posts = [];
   ok('фільтр теми звужує «Помилки класу»', (await page.$$('.cm-list li')).length === 1);
 
   ok('у стару Форму тихо додано поле «Слова контрольної», settings оновлено',
-    formPatched === 1 && !!settingsWritten && settingsWritten.some(x => x[0] === 'entry.words' && x[1] === 'entry.13'), 'patched=' + formPatched);
+    formPatched === 3 && !!settingsWritten && settingsWritten.some(x => x[0] === 'entry.words' && x[1] === 'entry.13'), 'patched=' + formPatched);
 
   // конструктор: «Усі теми — підсумкова»
   await page.click('[data-tab=tests]');
@@ -140,7 +140,7 @@ const posts = [];
   const ids = await st.evaluate(() => window.Pravopys.game.last.wordIds);
   const per = {}; ids.forEach(id => { const t = id.replace(/-\d+$/, ''); per[t] = (per[t] || 0) + 1; });
   ok('підсумкова: 12 слів, по 3 з кожної з 4 тем', ids.length === 12 && Object.keys(per).length === 4 && Object.values(per).every(n => n === 3), JSON.stringify(per));
-  await st.click('#send-btn'); await st.waitForTimeout(800);
+  await st.waitForTimeout(800); // результат надсилається сам після останнього слова (етап 5)
   const p = posts.map(x => new URLSearchParams(x)).find(x => x.get('entry.1') === 'Учень Підсумковий');
   ok('у Форму йде поле «Слова контрольної»', !!p && p.get('entry.13') === ids.join(';'), p ? p.get('entry.13') : 'no post');
   // теж через стару логіку вибірки: однотемна контрольна не змінилась
