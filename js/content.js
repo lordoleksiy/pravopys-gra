@@ -376,6 +376,8 @@
       var tIds = splitList(q.topics, ';'), wIds = splitList(q.wordIds, ';');
       var size = parseInt(q.size, 10);
       if (!(size >= 1)) size = wIds.length || c.quizSize;
+      // Перелік слів: кожен учень отримує size слів з нього; size не більший за перелік (ТЗ § 9.5).
+      if (wIds.length) size = Math.min(size, wIds.length);
       var missingT = tIds.filter(function (id) { return !topicsById[id]; });
       var missingW = wIds.filter(function (id) { return !wordsById[id]; });
       if (!tIds.length && !wIds.length) bad.push('немає тем і слів');
@@ -384,10 +386,10 @@
       var pool = wIds.length ? wIds.map(function (id) { return wordsById[id]; }).filter(Boolean)
         : words.filter(function (w) { return tIds.indexOf(w.topic) >= 0; });
       var have = pool.filter(function (w) { return w.admitted; }).length;
-      var need = wIds.length ? wIds.length : size;
+      var need = size;
       if (bad.length) err(o, bad.join('; '));
       tests.push({
-        id: q.id, title: q.title || 'Контрольна', topics: tIds, wordIds: wIds, size: wIds.length ? wIds.length : size,
+        id: q.id, title: q.title || 'Контрольна', topics: tIds, wordIds: wIds, size: size,
         className: q.className || '', createdAt: q.createdAt || '', row: o.row, where: originLabel(o),
         have: have, need: need, ready: !bad.length && have >= need && need > 0
       });

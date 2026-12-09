@@ -174,11 +174,15 @@
       '<li><b>Обери тему</b></li><li><b>Прочитай правило</b></li><li><b>Тренуйся</b> — без оцінки</li>' +
       '<li><b>Пиши контрольну</b> — оцінка вчителю</li></ol>' +
       '<button class="btn btn-primary" type="button" id="onboard-ok">Зрозуміло</button></section>';
+    P.game.sweep();
+    var aq = P.game.activeQuiz();
+    var resume = aq ? '<a class="card resume" href="' + P.game.quizHref(aq) + '"><b>Продовжити контрольну</b>' +
+      '<small>' + esc(aq.title) + ' · ' + aq.answers.length + ' з ' + aq.words.length + '</small></a>' : '';
     setScreen('home',
       '<header class="home-head"><div class="home-top"><h1 class="logo">Правопис<span class="logo-dash">-</span>гра</h1>' +
       classBadge() + '</div>' +
       '<p class="lead">Тренажер з орфографії · 5 клас</p></header>' +
-      onboarding +
+      resume + onboarding +
       '<section class="tiles" aria-label="Теми">' + tiles + '</section>' +
       '<nav class="home-actions" aria-label="Інше">' +
       '<a class="btn btn-milk" href="#/collection">Колекція</a></nav>' +
@@ -280,6 +284,8 @@
 
   function boot() {
     P.content.init();
+    // Незавершена контрольна, покинута ≥ 30 хв тому, закривається й надсилається (ТЗ § 7.4.1).
+    P.game.sweep();
     renderBanner();
     window.addEventListener('hashchange', route);
     route();
