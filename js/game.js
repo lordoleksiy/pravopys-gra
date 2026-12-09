@@ -60,6 +60,27 @@
     return shuffle(chosen, rng);
   }
 
+  /**
+   * Підсумкова контрольна з кількох тем: слова порівну з кожної теми (залишок — випадковим темам),
+   * нестачу в малій темі добирають інші.
+   */
+  function sampleTopics(pool, topicIds, n, share) {
+    var by = {};
+    topicIds.forEach(function (id) { by[id] = pool.filter(function (w) { return w.topic === id; }); });
+    var ids = shuffle(topicIds.filter(function (id) { return by[id].length; }));
+    var quota = {}, left = Math.min(n, pool.length);
+    while (left > 0) {
+      var moved = false;
+      ids.forEach(function (id) {
+        if (left > 0 && (quota[id] || 0) < by[id].length) { quota[id] = (quota[id] || 0) + 1; left--; moved = true; }
+      });
+      if (!moved) break;
+    }
+    var out = [];
+    ids.forEach(function (id) { out = out.concat(sample(by[id], quota[id] || 0, share, null, { preferThree: true })); });
+    return shuffle(out);
+  }
+
   /* ---------- екрани гри ---------- */
 
   function bar(ctx, right) {
@@ -156,7 +177,8 @@
       var pool = P.content.state.data.words.filter(function (w) {
         return q.topics.indexOf(w.topic) >= 0 && (w.admitted || c.allowUnverifiedInGraded);
       });
-      return sample(pool, q.size, c.exceptionShare, null, { preferThree: true });
+      return q.topics.length > 1 ? sampleTopics(pool, q.topics, q.size, c.exceptionShare)
+        : sample(pool, q.size, c.exceptionShare, null, { preferThree: true });
     };
     renderNameForm(el, ctx, setScreen, q.size);
   }
@@ -341,6 +363,7 @@
       mode: g.mode, topicId: t.id, topicTitle: ctx.title, quizId: ctx.quizId || '',
       topics: (ctx.topicIds || []).join(';'), back: ctx.back,
       total: total, correct: correct,
+      wordIds: g.answers.map(function (a) { return a.wordId; }),
       mistakes: g.answers.filter(function (a) { return !a.correct; }).map(function (a) {
         var w = byId[a.wordId];
         return { wordId: w.id, display: w.display, answer: w.answer, full: w.full, chosen: a.chosen,
@@ -370,7 +393,7 @@
       name: r.name, className: r.className, topic: r.quizId ? r.topics : r.topicId, quiz: r.quizId || '',
       mode: 'quiz', attempt: r.attempt || 1, score: r.score, correct: r.correct, total: r.total,
       mistakes: r.mistakes.map(function (m) { return m.wordId + ' ' + m.full + ' (обрано: ' + P.ui.optionLabel(m.chosen) + ')'; }).join('; '),
-      check: r.check, version: r.version
+      check: r.check, version: r.version, words: (r.wordIds || []).join(';')
     };
   }
 
@@ -535,5 +558,5 @@
     setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 2800);
   }
 
-  P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop, renderResult: renderResult, sample: sample, shuffle: shuffle, last: null, MODES: MODES };
+  P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop, renderResult: renderResult, sample: sample, sampleTopics: sampleTopics, shuffle: shuffle, last: null, MODES: MODES };
 })(window.Pravopys = window.Pravopys || {});

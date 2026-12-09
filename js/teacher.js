@@ -512,7 +512,8 @@
     var enough = b.manual ? b.wordIds.length > 0 : pool.length >= b.size;
     return '<section class="card tsec builder"><h2>' + (b.id ? 'Змінити контрольну' : 'Нова контрольна') + '</h2>' +
       '<label class="field"><span>Назва</span><input id="b-title" maxlength="80" value="' + esc(b.title) + '"></label>' +
-      '<fieldset class="field"><legend>Теми</legend><div class="tchips">' + chips + '</div></fieldset>' +
+      '<fieldset class="field"><legend>Теми</legend><div class="tchips">' + chips + '</div>' +
+      '<button class="link-btn" type="button" id="b-alltopics">Усі теми — підсумкова контрольна</button></fieldset>' +
       (b.manual ? '' : '<label class="field"><span>Кількість слів (6–30)</span><input id="b-size" type="number" min="6" max="30" value="' + b.size + '"></label>') +
       '<fieldset class="field"><legend>Слова</legend>' +
       '<label class="radio"><input type="radio" name="b-mode" value="random"' + (b.manual ? '' : ' checked') + '> випадково для кожного учня</label>' +
@@ -561,13 +562,21 @@
       });
     });
     on('b-random', 'click', function () { randomPick(b); draw(); });
+    on('b-alltopics', 'click', function () {
+      b.topics = P.content.topics().map(function (t) { return t.id; });
+      if (b.autoTitle) b.title = 'Підсумкова, ' + defaultTitle([]).split(', ').pop();
+      if (b.manual) randomPick(b);
+      draw();
+    });
     on('b-cancel', 'click', function () { T.builder = null; draw(); });
     on('b-save', 'click', saveTest);
   }
 
   function randomPick(b) {
     var c = P.content.cfg();
-    b.wordIds = P.game.sample(builderPool(b), b.size, c.exceptionShare, null, { preferThree: true }).map(function (w) { return w.id; });
+    var picked = b.topics.length > 1 ? P.game.sampleTopics(builderPool(b), b.topics, b.size, c.exceptionShare)
+      : P.game.sample(builderPool(b), b.size, c.exceptionShare, null, { preferThree: true });
+    b.wordIds = picked.map(function (w) { return w.id; });
   }
 
   function saveTest() {
@@ -657,7 +666,7 @@
     rows.forEach(function (r) {
       if (r.className) classes[r.className] = r.className;
       if (r.quiz) quizzes[r.quiz] = whatOf(r);
-      else String(r.topic || '').split(';').forEach(function (t) { if (t) topics[t] = topicTitle(t); });
+      String(r.topic || '').split(';').forEach(function (t) { if (t) topics[t] = topicTitle(t); });
     });
     var f = T.filters;
     function opts(map, cur, label) {
@@ -686,13 +695,93 @@
         '<td>' + esc(r.className || '') + '</td><td>' + esc(whatOf(r)) + '</td><td class="num">' + esc(r.attempt || '') + '</td>' +
         '<td>' + esc(P.ui.fmtTime(r.createTime)) + '</td></tr>';
     }).join('');
-    return top + filters +
+    return top + filters + gradesHtml(shown) + mistakesHtml(shown) +
       '<p class="hint">Записів: ' + shown.length + (shown.length !== rows.length ? ' з ' + rows.length : '') +
       '. ✓ — код перевірки збігається. Оцінка враховує вгадування (ТЗ § 6); остаточну оцінку виставляєте ви.</p>' +
       '<div class="table-wrap"><table class="ttable res-table"><thead><tr><th>Імʼя</th><th class="num">Оцінка</th><th class="num">Код</th>' +
       '<th class="num">Правильно</th><th>Клас</th><th>Контрольна / тема</th><th class="num">Спроба</th><th>Дата</th></tr></thead><tbody>' +
       (body || '<tr><td colspan="8">За цим фільтром результатів немає.</td></tr>') +
       '</tbody></table></div>';
+  }
+
+  /** Імʼя як у журналі: зайві пробіли прибрано, кожне слово з великої. */
+  function prettyName(s) {
+    return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/(^|[\s-])(\S)/g, function (m, a, c) { return a + c.toUpperCase(); });
+  }
+
+  /**
+   * «Скопіювати оцінки»: рядок на учня «Прізвище Імʼя ⇥ оцінка», за прізвищем.
+   * Якщо в учня кілька результатів у фільтрі — оцінки через табуляцію, від найранішої.
+   */
+  function gradeLines(rows) {
+    var by = {};
+    rows.slice().sort(function (a, b) { return String(a.createTime).localeCompare(String(b.createTime)); }).forEach(function (r) {
+      var k = normName(r.name);
+      if (!k || !r.score) return;
+      (by[k] = by[k] || { name: prettyName(r.name), scores: [] }).scores.push(r.score);
+    });
+    var list = Object.keys(by).map(function (k) { return by[k]; });
+    list.sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
+    return list;
+  }
+
+  function gradesHtml(rows) {
+    var list = gradeLines(rows);
+    if (!list.length) return '';
+    var many = list.some(function (x) { return x.scores.length > 1; });
+    return '<div class="btn-row res-copy"><button class="btn btn-primary" type="button" id="r-copy">Скопіювати оцінки (' + list.length + ')</button>' +
+      '<span class="hint" id="r-copy-out" role="status"></span></div>' +
+      (many ? '<p class="hint">У деяких учнів кілька оцінок — вони підуть через табуляцію. Виберіть контрольну й «Перша спроба», щоб була одна.</p>' : '');
+  }
+
+  /** Розбір поля «Помилки»: «id написання (обрано: x); …» → [{ id, full }]. */
+  function parseMistakes(s) {
+    return String(s || '').split(/;\s*/).map(function (x) {
+      var m = /^(\S+)\s+(.*?)(?:\s+\(обрано:.*\))?$/.exec(x.trim());
+      return m ? { id: m[1], full: m[2] } : null;
+    }).filter(Boolean);
+  }
+
+  /**
+   * «Помилки класу»: топ-10 слів за часткою помилок. Скільки учнів бачили слово — з поля
+   * «Слова контрольної»; для старих записів без нього — з набору контрольної або за темою.
+   */
+  function classMistakes(rows) {
+    var f = T.filters, stat = {};
+    function s(id) { return stat[id] || (stat[id] = { id: id, seen: 0, wrong: 0, full: '' }); }
+    var legacy = [];
+    rows.forEach(function (r) {
+      var shown = r.words ? String(r.words).split(';').filter(Boolean) : null;
+      if (!shown) { var q = r.quiz && P.content.test(r.quiz); if (q && q.wordIds.length) shown = q.wordIds; }
+      if (shown) shown.forEach(function (id) { s(id).seen++; });
+      else legacy.push(r);
+      parseMistakes(r.mistakes).forEach(function (m) { var x = s(m.id); x.wrong++; x.full = x.full || m.full; });
+    });
+    var list = Object.keys(stat).map(function (id) {
+      var x = stat[id], w = P.content.word(id);
+      x.word = w;
+      x.topic = w ? w.topic : '';
+      if (legacy.length && x.topic) {
+        x.seen += legacy.filter(function (r) { return String(r.topic || '').split(';').indexOf(x.topic) >= 0; }).length;
+      }
+      x.seen = Math.max(x.seen, x.wrong);
+      return x;
+    }).filter(function (x) { return x.wrong > 0 && (!f.topic || x.topic === f.topic); });
+    list.sort(function (a, b) { return b.wrong / b.seen - a.wrong / a.seen || b.wrong - a.wrong; });
+    return list.slice(0, 10);
+  }
+
+  function mistakesHtml(rows) {
+    var list = classMistakes(rows);
+    var items = list.map(function (x) {
+      var w = x.word, rule = w && w.ruleId ? P.content.rule(w.ruleId) : null;
+      var pct = Math.round(100 * x.wrong / x.seen);
+      return '<li><span class="pick-word">' + (w ? P.ui.wordFull(w) : esc(x.full || x.id)) + '</span>' +
+        '<b class="cm-pct">' + pct + ' %</b><small>помилились ' + x.wrong + ' з ' + x.seen +
+        (rule ? ' · ' + esc(rule.title) : '') + (w && w.paragraph ? ' · ' + esc(w.paragraph) : '') + '</small></li>';
+    }).join('');
+    return '<section class="card tsec class-mistakes"><h2>Помилки класу</h2>' +
+      (items ? '<ol class="cm-list">' + items + '</ol>' : '<p class="hint">За цим фільтром помилок немає.</p>') + '</section>';
   }
 
   function loadResults() {
@@ -704,6 +793,8 @@
     settingsP.then(function (s) {
       if (!s) throw new Error('Лист settings порожній. Натисніть «Перевірити все» на вкладці «Налаштування».');
       T.ws.settings = s;
+      // Старі Форми без поля «Слова контрольної»: тихо додаємо його (потрібне для «Помилок класу»).
+      P.google.upgradeForm(T.ws).then(function (ns) { if (ns) T.ws.settings = ns; }, function () {});
       return P.google.responses(s.formId || T.ws.formId, s);
     }).then(function (list) {
       list.sort(function (a, b) { return String(b.createTime).localeCompare(String(a.createTime)); });
@@ -720,6 +811,10 @@
 
   function bindResults() {
     on('t-reload', 'click', loadResults);
+    on('r-copy', 'click', function () {
+      var text = gradeLines(filteredResults()).map(function (x) { return x.name + '\t' + x.scores.join('\t'); }).join('\n');
+      copyText(text, $('r-copy-out'));
+    });
     on('f-class', 'change', function () { T.filters.className = $('f-class').value; draw(); });
     on('f-quiz', 'change', function () { T.filters.quiz = $('f-quiz').value; draw(); });
     on('f-topic', 'change', function () { T.filters.topic = $('f-topic').value; draw(); });

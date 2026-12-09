@@ -700,6 +700,13 @@ a.chip-para:hover { text-decoration: underline; }
 .filters { display: flex; gap: 12px; flex-wrap: wrap; }
 .filters .field { flex: 1 1 160px; margin-bottom: 8px; }
 .filters select { min-height: 44px; padding: 8px; font-size: 16px; }
+.res-copy { margin-top: 12px; align-items: center; }
+.class-mistakes { margin: 12px 0; }
+.cm-list { margin: 0; padding-left: 24px; }
+.cm-list li { margin: 8px 0; }
+.cm-list li small { display: block; color: var(--ink2); }
+.cm-pct { margin-left: 10px; font-variant-numeric: tabular-nums; }
+#b-alltopics { margin-top: 8px; }
 
 /* ---------- кабінет: контрольні, слова, конструктор ---------- */
 
