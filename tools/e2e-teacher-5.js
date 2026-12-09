@@ -97,7 +97,9 @@ const posts = [];
   ok('«Помилки класу»: знаменник з поля «Слова контрольної»', cm.some(t => /1 з 1/.test(t) && /§/.test(t)), cm.join(' | '));
 
   await page.click('#r-copy'); await page.waitForTimeout(300);
-  let clip = await page.evaluate(() => navigator.clipboard.readText());
+  // Буфер обміну Windows віддає \r\n — порівнюємо з \n.
+  const readClip = async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+  let clip = await readClip();
   ok('«Скопіювати оцінки»: за прізвищем, табуляція, імʼя охайне', clip === 'Абрамович Олег\t8\nІваненко Петро\t4\nШевченко Анна\t10', JSON.stringify(clip));
 
   await page.click('[data-attempts=all]');
@@ -105,7 +107,7 @@ const posts = [];
   ok('усі спроби', r.length === 4, String(r.length));
   await page.selectOption('#f-quiz', 'q-fix');
   await page.click('#r-copy'); await page.waitForTimeout(300);
-  clip = await page.evaluate(() => navigator.clipboard.readText());
+  clip = await readClip();
   ok('усі спроби + фільтр контрольної: обидві оцінки учня', clip === 'Абрамович Олег\t8\nІваненко Петро\t4\t12', JSON.stringify(clip));
   ok('підказка про кілька оцінок', /кілька оцінок/.test(await page.textContent('.tab-body')));
   const cm2 = await page.$$eval('.cm-list li', xs => xs.map(x => x.textContent.replace(/\s+/g, ' ')));
