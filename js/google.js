@@ -33,6 +33,7 @@
     ['name', 'Імʼя'], ['className', 'Клас'], ['topic', 'Тема'], ['quiz', 'Контрольна'], ['mode', 'Режим'],
     ['attempt', 'Спроба'], ['score', 'Оцінка'], ['correct', 'Правильних'], ['total', 'Усього слів'],
     ['mistakes', 'Помилки'], ['check', 'Код перевірки'], ['version', 'Версія контенту'],
+    ['words', 'Слова контрольної'],
     ['room', 'Код кімнати'], ['team', 'Команда']
   ];
   var LEGACY_FIELDS = { room: 1, team: 1 };
@@ -674,6 +675,26 @@
     return rows;
   }
 
+  /**
+   * Тихо додає у Форму поля, яких бракує (напр. «Слова контрольної»), і оновлює лист settings.
+   * Повертає нові settings або null, якщо нічого не змінилось.
+   */
+  function upgradeForm(ws) {
+    var s = ws.settings || {};
+    var lacking = FIELDS.some(function (f) { return !LEGACY_FIELDS[f[0]] && !s['entry.' + f[0]]; });
+    if (!lacking || !s.formId) return Promise.resolve(null);
+    return getForm(s.formId).then(function (f) {
+      if (!f) return null;
+      return configureForm(f).then(function (form) {
+        var rows = settingsRows(form, questionMap(form));
+        return api('POST', SHEETS + '/' + ws.contentId + '/values:batchClear', { ranges: ['settings'] }).then(function () {
+          return api('PUT', SHEETS + '/' + ws.contentId + '/values/' + q('settings!A1') + '?valueInputOption=RAW',
+            { range: 'settings!A1', majorDimension: 'ROWS', values: rows });
+        }).then(function () { return P.content.parseSettings(rows); });
+      });
+    });
+  }
+
   /* ---------- відповіді ---------- */
 
   /** Усі відповіді Форми як об'єкти { key: value, createTime, id }. */
@@ -860,6 +881,7 @@
 
   P.google = {
     FIELDS: FIELDS,
+    upgradeForm: upgradeForm,
     STEPS: STEPS,
     unavailableReason: unavailableReason,
     signIn: signIn,
