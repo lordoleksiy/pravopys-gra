@@ -240,6 +240,8 @@
       '<div class="stage"><span class="deco deco-c" aria-hidden="true"></span><span class="deco deco-s" aria-hidden="true"></span>' +
       '<span class="deco deco-t" aria-hidden="true"></span>' +
       '<span class="mode-chip chip">' + esc(MODES[G.mode].title) + '</span>' +
+      // Емоджі ілюструє значення слова, а не підказує написання (ТЗ § 5.4).
+      (w.emoji ? '<span class="play-emoji" aria-hidden="true">' + esc(w.emoji) + '</span>' : '') +
       '<div class="word" id="word" aria-label="Слово з пропуском: ' + esc(before) + ' … ' + esc(after) + '">' +
       '<span>' + esc(before) + '</span><span class="gap" id="gap"><span class="gap-fill" id="gap-fill"></span></span>' +
       '<span>' + esc(after) + '</span></div></div>' +

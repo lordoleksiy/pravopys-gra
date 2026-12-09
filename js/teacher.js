@@ -30,6 +30,10 @@
     openTest: '',     // id контрольної з розгорнутим посиланням / QR
     wordForm: null,   // форма «Додати слово»
     aiForm: null,     // ШІ-помічник: { topic, count, wish, key, items, error }
+    emojiFor: '',     // id слова з відкритим вибором емоджі
+    emojiPick: null,  // { list, loading, error, own } — пропозиції ШІ й своє емоджі
+    selWords: {},     // id → true: слова, вибрані галочками для видалення
+    delTopic: '',     // id власної теми, для якої показано підтвердження видалення
     note: '',         // коротке повідомлення над вкладкою (збережено, перевірено…)
     working: ''       // дія, що триває (запис у Таблицю, автоперевірка)
   };
@@ -198,7 +202,7 @@
     view.el = el; view.setScreen = setScreen;
     if (soft) {
       // Оновився контент (Таблиця): перемальовуємо, якщо вчитель не заповнює форму.
-      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.working) draw();
+      if (T.phase === 'ready' && !T.builder && !T.wordForm && !T.aiForm && !T.emojiFor && !T.delTopic && !T.working) draw();
       return;
     }
     draw();
@@ -314,7 +318,8 @@
         '<div class="btn-row btn-row-sm">' +
         '<button class="btn btn-milk" type="button" data-open-test="' + esc(q.id) + '">' + (open ? 'Сховати' : 'Посилання / QR') + '</button>' +
         '<button class="btn btn-milk" type="button" data-edit-test="' + esc(q.id) + '">Змінити</button>' +
-        '<button class="btn btn-milk" type="button" data-copy-test="' + esc(q.id) + '">Копія</button></div>' +
+        '<button class="btn btn-milk" type="button" data-copy-test="' + esc(q.id) + '">Копія</button>' +
+        '<button class="btn btn-milk btn-danger" type="button" data-del-test="' + esc(q.id) + '">Видалити</button></div>' +
         (open ? linkBlock('q-' + q.id, studentLink(q.id, q.className || null), q.title) : '') +
         '</li>';
     }).join('');
@@ -354,6 +359,110 @@
     });
     all('[data-copy-test]').forEach(function (b) {
       b.addEventListener('click', function () { openBuilder(P.content.test(b.getAttribute('data-copy-test')), true); });
+    });
+    all('[data-del-test]').forEach(function (b) {
+      b.addEventListener('click', function () { deleteTest(b.getAttribute('data-del-test')); });
+    });
+  }
+
+  /* ---------- видалення (ТЗ § 9.8) ---------- */
+
+  var RESTORE_HINT = 'Відновити можна лише через історію версій Таблиці.';
+
+  function rowsWord(n) { return n + ' ' + P.ui.plural(n, 'рядок', 'рядки', 'рядків'); }
+
+  function deleteTest(id) {
+    var q = P.content.test(id);
+    if (!q) return;
+    if (!window.confirm('Видалити контрольну «' + q.title + '» (1 рядок у Таблиці)? Результати учнів у Формі лишаться. ' + RESTORE_HINT)) return;
+    act('Видаляємо контрольну…', function () {
+      return P.google.deleteByIds(T.ws.contentId, { tests: [id] }).then(function () {
+        return refreshUntil(function () { return !P.content.test(id); });
+      }).then(function () {
+        if (T.openTest === id) T.openTest = '';
+        return '✓ Контрольну «' + q.title + '» видалено.';
+      });
+    });
+  }
+
+  /**
+   * Як видалення слів зачепить контрольні з вибраними вручну словами:
+   * { patches: { testId: { wordIds, size } }, drop: [testId] } — порожні контрольні видаляються разом зі словами.
+   */
+  function testsAfterWordDelete(wordIds) {
+    var gone = {}, res = { patches: {}, drop: [], titles: [] };
+    wordIds.forEach(function (x) { gone[x] = 1; });
+    P.content.tests().forEach(function (q) {
+      if (!q.wordIds.some(function (x) { return gone[x]; })) return;
+      var left = q.wordIds.filter(function (x) { return !gone[x]; });
+      if (left.length) res.patches[q.id] = { wordIds: left.join(';'), size: String(left.length) };
+      else res.drop.push(q.id);
+      res.titles.push(q.title);
+    });
+    return res;
+  }
+
+  function deleteWords(ids) {
+    ids = ids.filter(function (x) { var w = P.content.word(x); return w && w.own; });
+    if (!ids.length) return;
+    var aff = testsAfterWordDelete(ids);
+    var one = ids.length === 1 ? P.content.word(ids[0]) : null;
+    var msg = (one ? 'Видалити слово «' + one.full + '»' : 'Видалити вибрані слова') + ' (' + rowsWord(ids.length) + ' у Таблиці)?' +
+      (aff.titles.length ? ' Їх буде прибрано з контрольних: ' + aff.titles.join(', ') + '.' +
+        (aff.drop.length ? ' Контрольні без жодного слова буде видалено.' : '') : '') + ' ' + RESTORE_HINT;
+    if (!window.confirm(msg)) return;
+    act('Видаляємо ' + ids.length + ' ' + P.ui.plural(ids.length, 'слово', 'слова', 'слів') + '…', function () {
+      var p = Object.keys(aff.patches).length ? P.google.updateMany(T.ws.contentId, 'tests', aff.patches) : Promise.resolve();
+      return p.then(function () {
+        return P.google.deleteByIds(T.ws.contentId, { words: ids, tests: aff.drop });
+      }).then(function () {
+        return refreshUntil(function () { return ids.every(function (x) { return !P.content.word(x); }); });
+      }).then(function () {
+        T.selWords = {};
+        return '✓ Видалено слів: ' + ids.length + (aff.titles.length ? '; контрольні оновлено.' : '.');
+      });
+    });
+  }
+
+  /** Що видалиться разом з темою: правила, слова, контрольні з цією темою чи її словами. */
+  function topicDeletion(topicId) {
+    var d = P.content.state.data;
+    var words = d.words.filter(function (w) { return w.topic === topicId && w.own; }).map(function (w) { return w.id; });
+    var rules = d.rules.filter(function (r) { return r.topic === topicId && r.own; }).map(function (r) { return r.id; });
+    var wset = {};
+    words.forEach(function (x) { wset[x] = 1; });
+    var tests = P.content.tests().filter(function (q) {
+      return q.topics.indexOf(topicId) >= 0 || q.wordIds.some(function (x) { return wset[x]; });
+    });
+    return { words: words, rules: rules, tests: tests };
+  }
+
+  function deleteTopicHtml(t) {
+    var x = topicDeletion(t.id), n = 1 + x.rules.length + x.words.length;
+    return '<div class="del-confirm" role="alertdialog" aria-label="Видалити тему">' +
+      '<p><b>Видалити тему «' + esc(t.title) + '»?</b> Разом з нею — правил: ' + x.rules.length + ', слів: ' + x.words.length +
+      ' (' + rowsWord(n) + ' у Таблиці). ' + RESTORE_HINT + '</p>' +
+      (x.tests.length ? '<p>Цю тему використовують контрольні — їх буде видалено теж (результати учнів у Формі лишаться):</p><ul>' +
+        x.tests.map(function (q) { return '<li>' + esc(q.title) + '</li>'; }).join('') + '</ul>' : '') +
+      '<div class="btn-row btn-row-sm"><button class="btn btn-primary btn-danger-solid" type="button" id="dt-yes">' +
+      (x.tests.length ? 'Видалити й контрольні' : 'Видалити') + '</button>' +
+      '<button class="btn btn-milk" type="button" id="dt-no">Скасувати</button></div></div>';
+  }
+
+  function deleteTopic(topicId) {
+    var t = P.content.topic(topicId);
+    if (!t || !t.own) return;
+    var x = topicDeletion(topicId);
+    act('Видаляємо тему «' + t.title + '»…', function () {
+      return P.google.deleteByIds(T.ws.contentId, {
+        topics: [topicId], rules: x.rules, words: x.words, tests: x.tests.map(function (q) { return q.id; })
+      }).then(function () {
+        return refreshUntil(function () { return !P.content.topic(topicId); });
+      }).then(function () {
+        T.delTopic = '';
+        T.selWords = {};
+        return '✓ Тему «' + t.title + '» видалено' + (x.tests.length ? ' разом з контрольними: ' + x.tests.length : '') + '.';
+      });
     });
   }
 
@@ -660,13 +769,26 @@
     var pending = own.filter(function (w) { return !w.verified && w.autoCheck !== 'ok'; }).length;
     var list = own.map(function (w) {
       var manual = !w.verified && w.autoCheck === 'manual';
-      return '<li class="word-item' + (manual ? ' word-manual' : '') + '"><div class="word-line"><span class="pick-word">' + P.ui.wordFull(w) + '</span>' +
+      return '<li class="word-item' + (manual ? ' word-manual' : '') + '"><div class="word-line">' +
+        '<input type="checkbox" class="word-sel" data-sel-word="' + esc(w.id) + '"' + (T.selWords[w.id] ? ' checked' : '') +
+        ' aria-label="Вибрати «' + esc(w.full) + '»">' + emojiBtn(w) + '<span class="pick-word">' + P.ui.wordFull(w) + '</span>' +
         '<small>' + esc(topicTitle(w.topic)) + ' · ' + esc(w.options.map(P.ui.optionLabel).join(' | ')) + ' · рядок ' + w.row + '</small>' +
         statusHtml(w) + '</div>' +
         (manual ? '<p class="word-note">' + esc(w.autoNote || 'Автоперевірка не підтвердила слово.') + ' ' + dictLinks(w) + '</p>' : '') +
         '<div class="btn-row btn-row-sm">' +
         (manual || (!w.verified && !w.autoCheck) ? '<button class="btn btn-milk" type="button" data-ok-word="' + esc(w.id) + '">Правильно</button>' : '') +
-        '<button class="btn btn-milk" type="button" data-edit-word="' + esc(w.id) + '">Змінити</button></div></li>';
+        '<button class="btn btn-milk" type="button" data-edit-word="' + esc(w.id) + '">Змінити</button>' +
+        '<button class="btn btn-milk btn-danger" type="button" data-del-word="' + esc(w.id) + '">Видалити</button></div>' +
+        (T.emojiFor === w.id ? emojiPickerHtml(w) : '') + '</li>';
+    }).join('');
+    var selN = own.filter(function (w) { return T.selWords[w.id]; }).length;
+    var ownTopics = d.topics.filter(function (t) { return t.own; });
+    var topicsList = ownTopics.map(function (t) {
+      var s2 = d.stats[t.id] || { total: 0 };
+      return '<li class="word-item"><div class="word-line"><span class="dot" style="background:' + t.hex + '"></span><b>' + esc(t.title) + '</b>' +
+        '<small>слів: ' + s2.total + ' · рядок ' + t.row + '</small>' +
+        '<button class="btn btn-milk btn-danger" type="button" data-del-topic="' + esc(t.id) + '">Видалити тему</button></div>' +
+        (T.delTopic === t.id ? deleteTopicHtml(t) : '') + '</li>';
     }).join('');
     return '<section class="card tsec"><div class="btn-row">' +
       '<button class="btn btn-primary" type="button" id="w-ai">Згенерувати з ШІ</button>' +
@@ -682,14 +804,44 @@
         '</ul><button class="btn btn-milk" type="button" id="w-refresh">Оновити</button></section>' : '') +
       (iss.warnings.length ? '<section class="card tsec"><h2>Попередження <span class="chip">' + iss.warnings.length + '</span></h2><ul class="issues">' +
         iss.warnings.map(function (e) { return '<li><b>Рядок ' + e.row + '</b> (лист ' + esc(e.kind) + '): ' + esc(e.msg) + '</li>'; }).join('') + '</ul></section>' : '') +
+      (ownTopics.length ? '<section class="card tsec"><h2>Ваші теми <span class="chip">' + ownTopics.length + '</span></h2>' +
+        '<p class="hint">Вбудовані теми видалити не можна. Тема видаляється разом з її правилами й словами.</p>' +
+        '<ul class="word-list">' + topicsList + '</ul></section>' : '') +
       '<section class="card tsec"><h2>Ваші слова <span class="chip">' + own.length + '</span></h2>' +
       (pending ? '<p class="hint">Не перевірено: ' + pending + '. До контрольної потрапляють лише перевірені слова; решта — у тренуванні.</p>' : '') +
+      (own.length ? '<p class="hint">Торкніться емоджі біля слова, щоб змінити картинку. Галочками можна вибрати кілька слів і видалити їх разом.</p>' +
+        '<div class="btn-row btn-row-sm"><button class="btn btn-milk btn-danger" type="button" id="w-del-sel"' +
+        (selN && !T.working ? '' : ' disabled') + '>Видалити вибрані (' + selN + ')</button>' +
+        '<button class="btn btn-milk" type="button" id="w-sel-all">' + (selN === own.length ? 'Зняти всі' : 'Вибрати всі') + '</button></div>' : '') +
       (list ? '<ul class="word-list">' + list + '</ul>' :
         '<p class="empty">Власних слів ще немає. Вбудовані теми вже готові до гри; додайте своє слово кнопкою «Додати слово».</p>') +
       '</section>';
   }
 
   function bindWords() {
+    bindEmojiPicker();
+    all('[data-sel-word]').forEach(function (c) {
+      c.addEventListener('change', function () {
+        var id = c.getAttribute('data-sel-word');
+        if (c.checked) T.selWords[id] = true; else delete T.selWords[id];
+        draw();
+      });
+    });
+    on('w-sel-all', 'click', function () {
+      var own = ownWords(), allOn = own.every(function (w) { return T.selWords[w.id]; });
+      T.selWords = {};
+      if (!allOn) own.forEach(function (w) { T.selWords[w.id] = true; });
+      draw();
+    });
+    on('w-del-sel', 'click', function () { deleteWords(Object.keys(T.selWords)); });
+    all('[data-del-word]').forEach(function (b) {
+      b.addEventListener('click', function () { deleteWords([b.getAttribute('data-del-word')]); });
+    });
+    all('[data-del-topic]').forEach(function (b) {
+      b.addEventListener('click', function () { var id = b.getAttribute('data-del-topic'); T.delTopic = T.delTopic === id ? '' : id; draw(); });
+    });
+    on('dt-yes', 'click', function () { deleteTopic(T.delTopic); });
+    on('dt-no', 'click', function () { T.delTopic = ''; draw(); });
     on('w-add', 'click', function () { openWordForm(null); });
     on('w-ai', 'click', openAi);
     on('w-check', 'click', checkAll);
@@ -706,6 +858,88 @@
           }).then(function () { return '✓ Слово позначено як перевірене вами.'; });
         });
       });
+    });
+  }
+
+  /* ---------- емоджі до слова (ТЗ § 5.8, § 9.1) ---------- */
+
+  function emojiBtn(w) {
+    return '<button type="button" class="emoji-btn' + (w.emoji ? '' : ' emoji-empty') + '" data-emoji-word="' + esc(w.id) + '" aria-label="' +
+      (w.emoji ? 'Змінити емоджі ' + esc(w.emoji) : 'Додати емоджі') + ' до слова «' + esc(w.full) + '»">' + (w.emoji ? esc(w.emoji) : '＋') + '</button>';
+  }
+
+  /** Кнопки вибору емоджі: пропозиції ШІ, своє, «Без картинки». prefix — для форми слова й списку. */
+  function emojiChoicesHtml(prefix, cur, pick) {
+    var hasKey = P.ai && !!P.ai.key();
+    var list = (pick && pick.list) || [];
+    return '<div class="emoji-choices">' +
+      (list.length ? '<div class="emoji-row" role="group" aria-label="Пропозиції ШІ">' + list.map(function (e) {
+        return '<button type="button" class="emoji-opt' + (e === cur ? ' emoji-opt-on' : '') + '" data-' + prefix + '-emoji="' + esc(e) + '">' + esc(e) + '</button>';
+      }).join('') + '</div>' : '') +
+      (pick && pick.loading ? '<p class="hint busy">ШІ підбирає емоджі…</p>' : '') +
+      (pick && pick.error ? '<p class="t-msg">' + esc(pick.error) + '</p>' : '') +
+      '<div class="btn-row btn-row-sm">' +
+      (hasKey ? '<button class="btn btn-milk" type="button" id="' + prefix + '-ai"' + (pick && pick.loading ? ' disabled' : '') + '>' +
+        (list.length ? 'Ще варіанти' : 'Підібрати з ШІ') + '</button>' : '') +
+      '<label class="emoji-own"><span>Своє</span><input id="' + prefix + '-own" maxlength="16" autocomplete="off" placeholder="🙂" value="' +
+        esc(pick && pick.own != null ? pick.own : '') + '" aria-label="Своє емоджі (системна клавіатура емоджі)"></label>' +
+      '<button class="btn btn-milk" type="button" data-' + prefix + '-emoji="">Без картинки</button></div>' +
+      (hasKey ? '' : '<p class="hint">Пропозиції ШІ зʼявляться, коли додасте ключ OpenRouter у «Налаштуваннях».</p>') + '</div>';
+  }
+
+  function emojiPickerHtml(w) {
+    return '<div class="emoji-picker"><p class="hint">Емоджі ілюструє значення слова, а не підказує написання. Зараз: ' +
+      (w.emoji ? '<b class="emoji-cur">' + esc(w.emoji) + '</b>' : 'без картинки') + '.</p>' +
+      emojiChoicesHtml('ep', w.emoji, T.emojiPick) +
+      '<div class="btn-row btn-row-sm"><button class="btn btn-milk" type="button" id="ep-close">Закрити</button></div></div>';
+  }
+
+  function loadEmojiSuggestions(full, pick, redraw) {
+    if (!P.ai || !P.ai.key() || pick.loading) return;
+    pick.loading = true; pick.error = '';
+    redraw();
+    P.ai.suggestEmoji(full).then(function (list) {
+      pick.list = list;
+    }, function (e) {
+      pick.error = e.message || String(e);
+    }).then(function () { pick.loading = false; redraw(); });
+  }
+
+  function setWordEmoji(id, emoji) {
+    var w = P.content.word(id);
+    if (!w) return;
+    var v = P.util.cleanEmoji(emoji);
+    if (!v.ok) { T.emojiPick.error = 'Це не схоже на одне емоджі. Вставте одне емоджі з клавіатури.'; draw(); return; }
+    act('Зберігаємо емоджі…', function () {
+      return P.google.updateById(T.ws.contentId, 'words', id, { emoji: v.value }).then(function () {
+        return refreshUntil(function () { var x = P.content.word(id); return x && x.emoji === v.value; });
+      }).then(function () {
+        T.emojiFor = ''; T.emojiPick = null;
+        return v.value ? '✓ Емоджі «' + w.full + '» змінено на ' + v.value + '. Учні побачать його після оновлення сторінки.'
+          : '✓ «' + w.full + '» тепер без картинки.';
+      });
+    });
+  }
+
+  function bindEmojiPicker() {
+    all('[data-emoji-word]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-emoji-word');
+        if (T.emojiFor === id) { T.emojiFor = ''; T.emojiPick = null; draw(); return; }
+        T.emojiFor = id;
+        T.emojiPick = { list: [], loading: false, error: '', own: '' };
+        draw();
+        var w = P.content.word(id);
+        if (w) loadEmojiSuggestions(w.full, T.emojiPick, draw);
+      });
+    });
+    if (!T.emojiFor) return;
+    on('ep-close', 'click', function () { T.emojiFor = ''; T.emojiPick = null; draw(); });
+    on('ep-ai', 'click', function () { var w = P.content.word(T.emojiFor); if (w) loadEmojiSuggestions(w.full, T.emojiPick, draw); });
+    on('ep-own', 'input', function () { T.emojiPick.own = $('ep-own').value; });
+    on('ep-own', 'change', function () { if ($('ep-own').value.trim()) setWordEmoji(T.emojiFor, $('ep-own').value); });
+    all('[data-ep-emoji]').forEach(function (b) {
+      b.addEventListener('click', function () { setWordEmoji(T.emojiFor, b.getAttribute('data-ep-emoji')); });
     });
   }
 
@@ -752,12 +986,14 @@
       T.wordForm = {
         id: w.id, topic: w.topic, full: chars.join(''), pos: pos, custom: w.options.join(' | '),
         ruleId: w.ruleId, ruleTouched: true, explanation: w.explanation, expTouched: true, paragraph: w.paragraph,
-        isException: w.isException, exTouched: true, newTopic: null, error: ''
+        isException: w.isException, exTouched: true, newTopic: null, error: '',
+        emoji: w.emoji || '', emojiPick: { list: [], loading: false, error: '', own: '' }
       };
     } else {
       T.wordForm = {
         id: '', topic: topics.length ? topics[0].id : '', full: '', pos: null, custom: '', ruleId: '', ruleTouched: false,
-        explanation: '', expTouched: false, paragraph: '', isException: false, exTouched: false, newTopic: null, error: ''
+        explanation: '', expTouched: false, paragraph: '', isException: false, exTouched: false, newTopic: null, error: '',
+        emoji: '', emojiPick: { list: [], loading: false, error: '', own: '' }
       };
     }
     T.note = '';
@@ -777,7 +1013,7 @@
       display = chars.slice(0, i).join('') + '_' + chars.slice(i + len).join('');
     }
     var topicId = f.newTopic ? '__new' : f.topic;
-    var tpl = P.wordcheck.optionsFor(topicId, answer);
+    var tpl = P.wordcheck.optionsFor(topicId, answer, display);
     var options = tpl || P.content.parseOptions(f.custom || (answer + ' | ' + NOTHING));
     return {
       id: f.id || '', topic: f.topic, display: display, options: options, answer: answer, full: f.full,
@@ -850,6 +1086,8 @@
       '<label class="field"><span>Пояснення (бачить учень після відповіді)</span><textarea id="wf-exp" rows="2" maxlength="200">' + esc(f.explanation) + '</textarea></label>' +
       '<label class="field"><span>§</span><input id="wf-para" maxlength="20" value="' + esc(f.paragraph) + '"></label>' +
       '<label class="check"><input type="checkbox" id="wf-ex"' + (f.isException ? ' checked' : '') + '> Виняток (картка в колекції учня)</label>' +
+      '<fieldset class="field"><legend>Емоджі: ' + (f.emoji ? '<b class="emoji-cur">' + esc(f.emoji) + '</b>' : 'без картинки') + '</legend>' +
+      emojiChoicesHtml('wfe', f.emoji, f.emojiPick) + '</fieldset>' +
       (f.error ? '<p class="t-msg" role="alert">' + esc(f.error) + '</p>' : '') +
       '<div class="btn-row"><button class="btn btn-primary" type="button" id="wf-save"' + (T.working ? ' disabled' : '') + '>Зберегти</button>' +
       '<button class="btn btn-milk" type="button" id="wf-cancel">Скасувати</button></div>' +
@@ -897,6 +1135,20 @@
     on('wf-exp', 'input', function () { f.explanation = $('wf-exp').value; f.expTouched = true; });
     on('wf-para', 'input', function () { f.paragraph = $('wf-para').value; });
     on('wf-ex', 'change', function () { f.isException = $('wf-ex').checked; f.exTouched = true; draw(); });
+    all('[data-wfe-emoji]').forEach(function (b) {
+      b.addEventListener('click', function () { f.emoji = b.getAttribute('data-wfe-emoji'); draw(); });
+    });
+    on('wfe-own', 'input', function () { f.emojiPick.own = $('wfe-own').value; });
+    on('wfe-own', 'change', function () {
+      var v = P.util.cleanEmoji($('wfe-own').value);
+      f.emojiPick.error = v.ok ? '' : 'Це не схоже на одне емоджі.';
+      if (v.ok && v.value) f.emoji = v.value;
+      draw();
+    });
+    on('wfe-ai', 'click', function () {
+      if (!f.full) { f.emojiPick.error = 'Спершу введіть слово.'; draw(); return; }
+      loadEmojiSuggestions(f.full, f.emojiPick, draw);
+    });
     on('wf-cancel', 'click', function () { T.wordForm = null; draw(); });
     on('wf-save', 'click', saveWord);
   }
@@ -933,7 +1185,7 @@
         var row = {
           id: id, topic: topicId, display: w.display, options: w.options.join(' | '), answer: w.answer, full: w.full,
           ruleId: w.ruleId || '', paragraph: w.paragraph, isException: w.isException ? 'TRUE' : 'FALSE',
-          explanation: w.explanation, autoCheck: result.autoCheck, autoNote: result.autoCheck === 'ok' ? '' : result.autoNote,
+          explanation: w.explanation, emoji: f.emoji || '', autoCheck: result.autoCheck, autoNote: result.autoCheck === 'ok' ? '' : result.autoNote,
           verified: 'FALSE', verifiedAt: '', example: 'FALSE'
         };
         return editing ? P.google.updateById(T.ws.contentId, 'words', id, row) : P.google.appendRow(T.ws.contentId, 'words', row);
@@ -962,6 +1214,7 @@
     var bad = r.autoCheck !== 'ok';
     return '<li class="word-item' + (bad ? ' word-manual' : '') + '"><label class="word-line">' +
       '<input type="checkbox" data-ai-item="' + i + '"' + (it.on ? ' checked' : '') + (it.invalid ? ' disabled' : '') + '> ' +
+      (w.emoji ? '<span class="emoji-cur" aria-hidden="true">' + esc(w.emoji) + '</span>' : '') +
       '<span class="pick-word">' + word + '</span>' +
       '<small>' + esc(w.options.map(P.ui.optionLabel).join(' | ')) + (w.isException ? ' · виняток' : '') + ' · ' + esc(w.paragraph) + '</small>' +
       '<span class="chip' + (bad ? ' chip-warn' : '') + '">' + (it.invalid ? 'помилка формату' : bad ? 'перевірити вручну' : 'перевірено ✓') + '</span></label>' +
@@ -1048,7 +1301,7 @@
       return {
         id: P.util.newId('words'), topic: w.topic, display: w.display, options: w.options.join(' | '), answer: w.answer, full: w.full,
         ruleId: w.ruleId || r.ruleId || '', paragraph: w.paragraph, isException: w.isException ? 'TRUE' : 'FALSE',
-        explanation: w.explanation, autoCheck: r.autoCheck, autoNote: r.autoCheck === 'ok' ? '' : r.autoNote,
+        explanation: w.explanation, emoji: w.emoji || '', autoCheck: r.autoCheck, autoNote: r.autoCheck === 'ok' ? '' : r.autoNote,
         verified: 'FALSE', verifiedAt: '', example: 'FALSE'
       };
     });
@@ -1246,6 +1499,7 @@
       ['teacher.tab', 'teacher.className'].forEach(function (k) { P.store.remove(k); });
       T.ws = null; T.user = null; T.results = null; T.steps = {}; T.stepsError = ''; T.tab = 'tests';
       T.builder = null; T.wordForm = null; T.aiForm = null; T.note = '';
+      T.emojiFor = ''; T.emojiPick = null; T.selWords = {}; T.delTopic = '';
       toLogin('Ви вийшли. Файли лишились у Google Диску.');
     });
   }
@@ -1259,6 +1513,7 @@
         T.tab = t.getAttribute('data-tab');
         P.store.set('teacher.tab', T.tab);
         T.note = '';
+        T.emojiFor = ''; T.emojiPick = null; T.delTopic = '';
         if (T.tab !== 'settings') { T.steps = {}; T.stepsError = ''; T.checkedOk = false; }
         draw();
         if (T.tab === 'results' && !T.results && !T.resultsLoading) loadResults();

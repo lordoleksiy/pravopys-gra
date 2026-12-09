@@ -18,9 +18,12 @@
     'rule-apostrophe-r': 2,
     'rule-apostrophe-prefix': 3,
     'rule-apostrophe-no-cluster': 4,
-    'rule-apostrophe-no-soft-r': 4
+    'rule-apostrophe-no-soft-r': 4,
+    'soft-sign': 5,
+    'simplification': 6,
+    'doubling': 7
   };
-  var SPRITE_CELLS = 5;
+  var SPRITE_CELLS = 8;
 
   /** Генерований геометричний патерн у кольорі теми (для тем без власної ілюстрації). */
   function pattern(seedId, hex) {

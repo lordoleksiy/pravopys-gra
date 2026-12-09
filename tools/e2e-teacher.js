@@ -30,6 +30,7 @@ let aiCalls = 0, aiBody = null;
     const req = r.request(), u = decodeURIComponent(req.url());
     if (/settings!A1:B60/.test(u)) return r.fulfill({ json: { values: settings } });
     if (req.method() === 'GET' && /words!A1/.test(u)) return r.fulfill({ json: { values: words } });
+    if (req.method() === 'PUT' && /words!A1\b/.test(u)) { words[0] = JSON.parse(req.postData()).values[0]; return r.fulfill({ json: {} }); } // новий стовпець (emoji)
     if (req.method() === 'PUT' && /words!A/.test(u)) { const body = JSON.parse(req.postData()); words = words.concat(body.values); return r.fulfill({ json: {} }); }
     if (req.method() === 'GET' && /values\/(\w+)!A1/.test(u)) return r.fulfill({ json: { values: [] } });
     return r.fulfill({ json: {} });
@@ -91,7 +92,9 @@ let aiCalls = 0, aiBody = null;
   await page.waitForSelector('.t-note', { timeout: 20000 });
   await page.waitForFunction(() => /Додано/.test(document.querySelector('.t-note').textContent), null, { timeout: 20000 }).catch(() => {});
   ok('додано в Таблицю одним записом', words.length === 4 && /Додано слів: 3/.test(await page.textContent('.t-note')), 'rows=' + (words.length - 1) + ' ' + await page.textContent('.t-note'));
-  ok('рядки мають autoCheck ok', words.slice(1).every(r => r[10] === 'ok'), JSON.stringify(words.slice(1).map(r => [r[5], r[10]])));
+  const ac = words[0].indexOf('autoCheck');
+  ok('рядки мають autoCheck ok', words.slice(1).every(r => r[ac] === 'ok'), JSON.stringify(words.slice(1).map(r => [r[5], r[ac]])));
+  ok('стовпець emoji дописано в заголовок', words[0].includes('emoji'), words[0].join(','));
   await page.click('[data-tab=settings]');
   page.once('dialog', d => d.accept());
   await page.click('section:last-of-type #t-logout');
