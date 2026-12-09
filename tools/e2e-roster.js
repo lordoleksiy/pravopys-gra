@@ -257,7 +257,8 @@ const posts = [];
   ok('«Не писали»: учні зі списку без результату', /Не писали \(2\):\s*Абрамович Олег, Іваненко Петро/.test(tb), (/Не писали[^\n]{0,80}/.exec(tb) || [''])[0]);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/roster-results.png', fullPage: true });
   await page.click('#r-copy'); await page.waitForTimeout(300);
-  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  // Буфер обміну Windows віддає \r\n — порівнюємо з \n.
+  const clip = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
   ok('«Скопіювати оцінки»: один стовпець у порядку списку, порожньо — хто не писав', clip === '\n\n9\n11', JSON.stringify(clip));
   ok('не зі списку — не в стовпці, а окремим рядком', /Не зі списку, не скопійовано: Петров Іван/.test(tb));
 

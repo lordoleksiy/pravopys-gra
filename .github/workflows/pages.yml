@@ -63,7 +63,9 @@ jobs:
       - name: Build site folder
         run: |
           mkdir _site
-          cp -r index.html privacy.html styles.css config.js data js img fonts tools _site/
+          cp -r index.html privacy.html styles.css config.js data js img fonts _site/
+          # Із tools/ на сайт потрібна лише автоперевірка вбудованих слів (LanguageTool відповідає походженню сайту).
+          mkdir _site/tools && cp tools/check.html _site/tools/
           touch _site/.nojekyll
 
       - uses: actions/configure-pages@v5
