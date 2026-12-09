@@ -303,8 +303,15 @@
   }
 
   /** Вписане учнем: апостроф будь-яким символом, без пробілів і регістру. */
-  function normTyped(s) {
-    return String(s || '').replace(/\s+/g, '').replace(/['’`]/g, APOS).toLowerCase();
+  function normTyped(s, keepCase) {
+    var v = String(s || '').replace(/\s+/g, '').replace(/['’`]/g, APOS);
+    return keepCase ? v : v.toLowerCase();
+  }
+
+  /** Регістр важливий, якщо варіанти відрізняються лише ним (тема «Велика буква»: «Д | д»). */
+  function caseMatters(w) {
+    var a = String(w.answer || '');
+    return (w.options || []).some(function (o) { return o !== a && o.toLowerCase() === a.toLowerCase(); });
   }
 
   /** «Швидкий раунд»: таймер; слова теми йдуть по колу. */
@@ -543,7 +550,8 @@
   function bindType() {
     var form = document.getElementById('type-form'), input = document.getElementById('type-input');
     var fill = document.getElementById('gap-fill');
-    function show() { fill.textContent = normTyped(input.value); }
+    var keep = caseMatters(G.words[G.i]);
+    function show() { fill.textContent = normTyped(input.value, keep); }
     input.addEventListener('input', show);
     document.getElementById('type-apos').addEventListener('click', function () {
       input.value += APOS;
@@ -553,7 +561,7 @@
     document.getElementById('type-nothing').addEventListener('click', function () { answer(NOTHING); });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      var v = normTyped(input.value);
+      var v = normTyped(input.value, keep);
       if (!v) { input.focus(); return; }
       answer(v);
     });
@@ -567,7 +575,7 @@
     var chosen, correct;
     if (genre === 'type') {
       chosen = choice;
-      correct = chosen === normTyped(w.answer) || (chosen === NOTHING && w.answer === NOTHING);
+      correct = chosen === normTyped(w.answer, caseMatters(w)) || (chosen === NOTHING && w.answer === NOTHING);
     } else if (genre === 'spot') {
       chosen = w.spot.items[choice];
       if (chosen == null) return;

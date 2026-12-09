@@ -475,6 +475,26 @@
   function appendRow(id, tab, obj) { return appendRows(id, tab, [obj]); }
 
   /**
+   * Додає рядки в кілька листів одним записом values:batchUpdate (нова тема з ШІ: topics, rules, words).
+   * byTab — { tab: [obj, …] }.
+   */
+  function appendToTabs(id, byTab) {
+    var tabs = Object.keys(byTab).filter(function (t) { return byTab[t] && byTab[t].length; });
+    return Promise.all(tabs.map(function (t) {
+      return readTab(id, t).then(function (data) {
+        return ensureHeader(id, t, data).then(function (header) { return { tab: t, header: header, next: data.rows.length + 2 }; });
+      });
+    })).then(function (list) {
+      return api('POST', SHEETS + '/' + id + '/values:batchUpdate', {
+        valueInputOption: 'RAW',
+        data: list.map(function (x) {
+          return { range: x.tab + '!A' + x.next, majorDimension: 'ROWS', values: byTab[x.tab].map(function (o) { return rowFor(x.header, o); }) };
+        })
+      });
+    });
+  }
+
+  /**
    * Оновлює рядок із цим id (номер рядка — лише підказка: вчитель міг вставити рядки).
    * Змінює лише передані поля.
    */
@@ -896,6 +916,7 @@
     readSettings: readSettings,
     appendRow: appendRow,
     appendRows: appendRows,
+    appendToTabs: appendToTabs,
     updateById: updateById,
     updateMany: updateMany,
     deleteByIds: deleteByIds,

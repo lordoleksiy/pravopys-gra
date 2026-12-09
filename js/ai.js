@@ -129,6 +129,111 @@
     });
   }
 
+  /* ---------- нова тема з ШІ (ТЗ § 9.7) ---------- */
+
+  // Орфограма, яку грають усі жанри (§ 4.1): літери (до 3), апостроф або «нічого».
+  var ORTHO_RE = /^[А-ЩЬЮЯЄІЇҐа-щьюяєіїґʼ]{1,3}$/;
+
+  /**
+   * Чому слово не годиться для жанрів «Обери правильно», «Знайди помилку», «Впиши літеру», «Швидкий раунд».
+   * Порожній масив — годиться.
+   */
+  function genreProblems(w) {
+    var bad = [], opts = w.options || [];
+    opts.forEach(function (o) {
+      if (o !== NOTHING && !ORTHO_RE.test(o)) bad.push('варіант «' + o + '» не можна вписати (лише 1–3 літери, ʼ або «нічого»)');
+    });
+    var seen = {};
+    opts.forEach(function (o) { if (seen[o]) bad.push('варіант «' + o + '» повторюється'); seen[o] = 1; });
+    opts.forEach(function (o) {
+      if (o !== w.answer && String(w.display).replace('_', o === NOTHING ? '' : o) === w.full) bad.push('неправильний варіант «' + o + '» дає те саме слово');
+    });
+    return bad;
+  }
+
+  function topicPrompt(title, wish) {
+    var have = P.content.topics().map(function (t) { return t.title; });
+    var colors = Object.keys(P.content.PALETTE);
+    return [
+      'Ти — методист з української мови для 5 класу. Підготуй нову тему для вебтренажера орфографії',
+      'за чинним «Українським правописом» 2019 року.',
+      '',
+      'ТЕМА: «' + String(title).trim() + '»',
+      wish ? 'ПОБАЖАННЯ ВЧИТЕЛЯ: ' + wish : '',
+      'ТЕМИ, ЯКІ ВЖЕ Є: ' + have.join(', '),
+      '',
+      'МЕХАНІКА ГРИ (усі жанри працюють на тих самих словах):',
+      '- «Обери правильно»: слово з пропуском, учень обирає з 2–3 варіантів;',
+      '- «Знайди помилку»: серед трьох слів теми одне написане неправильним варіантом;',
+      '- «Впиши літеру»: учень сам вводить пропущене з клавіатури телефона.',
+      'Тому в кожному слові рівно ОДНА орфограма, і кожен варіант — це 1–3 літери, апостроф ʼ або «' + NOTHING + '» (нічого не писати).',
+      'Регістр — теж варіант: для великої букви варіанти «Д» і «д».',
+      'Якщо тема не вміщається в таку механіку (пунктуація, розбір речення, разом/окремо/через дефіс, наголос),',
+      'поверни {"reject":"<коротке пояснення українською для вчителя>"} і нічого більше.',
+      '',
+      'ЗРОБИ:',
+      '1. topic: title (до 30 знаків), color — одне з: ' + colors.join(', ') + ', paragraphs — § правопису (напр. «§ 49–50»).',
+      '2. rules: 2–4 правила. key — r1, r2…; title — до 5 слів; text — одне просте речення для 10–11-річного учня;',
+      '   examples — 3–4 приклади; paragraph — точний § правопису. Ніколи не вигадуй §: якщо не певен — найближчий загальний §.',
+      '3. words: 16 слів, з них 30–40 % винятків чи складних випадків (isException true). Лише загальновживані слова без подвійних написань.',
+      '   full — слово; display — те саме слово з «_» на місці орфограми; answer — правильний варіант; options — 2–3 варіанти з answer;',
+      '   підстановка будь-якого іншого варіанта має давати НЕправильне написання; rule — key правила;',
+      '   explanation — до 15 слів з правилом; paragraph — §; emoji — одне емоджі (Unicode 13 або старше) до ЗНАЧЕННЯ слова або "".',
+      '4. Апостроф — лише символ ʼ (U+02BC).',
+      '',
+      'Відповідай ЛИШЕ JSON без пояснень:',
+      '{"topic":{"title":"Велика буква","color":"violet","paragraphs":"§ 49–50"},',
+      ' "rules":[{"key":"r1","title":"Імена людей","text":"Імена та прізвища людей пишемо з великої букви.","examples":["Тарас","Оксана"],"paragraph":"§ 49"}],',
+      ' "words":[{"full":"Тарас","display":"_арас","answer":"Т","options":["Т","т"],"rule":"r1","paragraph":"§ 49","isException":false,"emoji":"👦","explanation":"Імʼя людини пишемо з великої букви."}]}'
+    ].filter(function (s) { return s !== ''; }).join('\n');
+  }
+
+  /**
+   * «Нова тема з ШІ»: { topic, rules, words } з новими id (ще не записано в Таблицю й без автоперевірки).
+   * Тему, що не вміщається в механіку гри, ШІ відхиляє — тоді помилка з його поясненням.
+   */
+  function generateTopic(title, wish) {
+    title = String(title || '').trim();
+    if (!title) return Promise.reject(new Error('Введіть назву теми.'));
+    return chat(topicPrompt(title, wish), 0.4).then(function (text) {
+      var t = String(text || ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
+      if (a < 0 || b <= a) throw new Error('ШІ відповів не у форматі JSON. Спробуйте ще раз.');
+      var j = JSON.parse(t.slice(a, b + 1));
+      if (j && j.reject) throw new Error('Ця тема не підходить для гри: ' + String(j.reject).trim());
+      if (!j || !j.topic || !Array.isArray(j.rules) || !Array.isArray(j.words)) throw new Error('ШІ не повернув тему, правила й слова. Спробуйте ще раз.');
+      var colors = Object.keys(P.content.PALETTE);
+      var topic = {
+        id: P.util.newId('topics'), title: String(j.topic.title || title).trim().slice(0, 40),
+        color: colors.indexOf(j.topic.color) >= 0 ? j.topic.color : colors[Math.floor(Math.random() * colors.length)],
+        paragraphs: String(j.topic.paragraphs || '').trim()
+      };
+      var keyToId = {};
+      var rules = j.rules.slice(0, 4).map(function (r) {
+        var id = P.util.newId('rules');
+        if (r && r.key) keyToId[String(r.key)] = id;
+        var ex = Array.isArray(r.examples) ? r.examples : String(r.examples || '').split(';');
+        return {
+          id: id, topic: topic.id, title: String(r.title || '').trim(), text: String(r.text || '').trim(),
+          examples: ex.map(fixApos).filter(Boolean), paragraph: String(r.paragraph || topic.paragraphs).trim()
+        };
+      }).filter(function (r) { return r.text; });
+      if (!rules.length) throw new Error('ШІ не дав правил теми. Спробуйте ще раз.');
+      var seen = {};
+      var words = j.words.map(function (x) {
+        var w = toWord(x || {}, topic);
+        w.ruleId = keyToId[String((x && (x.rule || x.ruleId)) || '')] || '';
+        if (!w.paragraph) w.paragraph = (rules.filter(function (r) { return r.id === w.ruleId; })[0] || rules[0]).paragraph;
+        return w;
+      }).filter(function (w) {
+        var k = fixApos(w.full);
+        if (!k || seen[k]) return false;
+        seen[k] = 1;
+        return true;
+      });
+      return { topic: topic, rules: rules, words: words };
+    });
+  }
+
   /** 4–6 емоджі до слова (ТЗ § 9.5, п. 6). Надсилається лише саме слово. */
   function suggestEmoji(full) {
     var text = [
@@ -151,6 +256,7 @@
 
   P.ai = {
     DEFAULT_MODEL: DEFAULT_MODEL, key: key, setKey: setKey, model: model, setModel: setModel, maskedKey: maskedKey,
-    generate: generate, suggestEmoji: suggestEmoji, prompt: prompt, toWord: toWord
+    generate: generate, suggestEmoji: suggestEmoji, prompt: prompt, toWord: toWord,
+    generateTopic: generateTopic, topicPrompt: topicPrompt, genreProblems: genreProblems
   };
 })(window.Pravopys = window.Pravopys || {});
