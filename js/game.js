@@ -224,22 +224,46 @@
       '<input name="className" maxlength="12" placeholder="5-А" value="' + esc(className) + '"></label>' +
       '<p class="form-error" id="form-error" role="alert" hidden>Введи прізвище та імʼя, щоб вчитель побачив результат.</p>' +
       '<button class="btn btn-primary btn-wide" type="submit">Почати</button>' +
+      '<button class="btn btn-milk btn-wide" type="button" id="in-class" hidden>Я є в класі — почати</button>' +
       '</form></div>');
-    var form = document.getElementById('start-form');
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var name = form.elements.name.value.trim().replace(/\s+/g, ' ');
-      var cls = form.elements.className.value.trim();
-      if (!name) {
-        document.getElementById('form-error').hidden = false;
-        form.elements.name.focus();
-        return;
-      }
+    var form = document.getElementById('start-form'), errEl = document.getElementById('form-error');
+    var misses = 0, busy = false;
+    P.roster.load(); // відбитки класу завантажуються, поки учень вводить імʼя
+    function start(name, cls, rosterKey) {
       P.progress.saveProfile({ name: name, className: cls });
       // Інша незакінчена контрольна закривається як є, перш ніж почати нову.
       var old = activeQuiz();
       if (old) closeQuiz(old, 'unfinished');
-      begin(el, ctx, setScreen, { name: name, className: cls }, ctx.pick());
+      begin(el, ctx, setScreen, { name: name, className: cls, rosterKey: rosterKey }, ctx.pick());
+    }
+    function fields() {
+      return { name: form.elements.name.value.trim().replace(/\s+/g, ' '), cls: form.elements.className.value.trim() };
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = fields();
+      if (!f.name) {
+        errEl.textContent = 'Введи прізвище та імʼя, щоб вчитель побачив результат.';
+        errEl.hidden = false;
+        form.elements.name.focus();
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      // Список класу (ТЗ § 9.10): імʼя має бути в ньому; без мережі й кешу перевірка пропускається.
+      P.roster.check(f.cls, f.name).then(function (r) {
+        busy = false;
+        if (r.status !== 'missing') { start(f.name, f.cls, r.key); return; }
+        misses++;
+        errEl.textContent = 'Немає в списку класу ' + f.cls + '. Перевір прізвище та імʼя.';
+        errEl.hidden = false;
+        if (misses >= 3) document.getElementById('in-class').hidden = false;
+        form.elements.name.focus();
+      });
+    });
+    document.getElementById('in-class').addEventListener('click', function () {
+      var f = fields();
+      if (f.name) start(f.name, f.cls, '');
     });
     if (!prof.name) form.elements.name.focus();
   }
@@ -260,7 +284,7 @@
     if (MODES[ctx.mode].graded) {
       G.quiz = {
         key: ctx.key, quizId: ctx.quizId || '', topicId: ctx.topic.id, title: ctx.title, back: ctx.back,
-        topicIds: ctx.topicIds || [], name: G.name, className: G.className,
+        topicIds: ctx.topicIds || [], name: G.name, className: G.className, rosterKey: who.rosterKey || '',
         attempt: P.progress.nextAttempt(ctx.key || ('topic:' + ctx.topic.id)), version: G.version,
         ws: (P.content.workspace() || {}).id || '',
         genre: genre, words: words.map(snap), answers: [], startedAt: G.startedAt, lastAt: G.startedAt, leaves: 0, beaconN: -1
@@ -379,7 +403,7 @@
           explanation: w.explanation, paragraph: w.paragraph };
       }),
       date: P.grade.today(new Date(a.lastAt || Date.now())), ts: Date.now(), version: a.version,
-      name: a.name, className: a.className, attempt: a.attempt
+      name: a.name, className: a.className, attempt: a.attempt, rosterKey: a.rosterKey || ''
     };
     r.g = P.grade.guessRate(a.words, a.genre);
     r.score = P.grade.grade(correct, total, r.g);
@@ -748,7 +772,7 @@
       mode: 'quiz', attempt: r.attempt || 1, score: r.score, correct: r.correct, total: r.total,
       mistakes: r.mistakes.map(function (m) { return m.wordId + ' ' + m.full + ' (обрано: ' + P.ui.optionLabel(m.chosen) + ')'; }).join('; '),
       check: r.check, version: r.version, words: (r.wordIds || []).join(';'),
-      status: r.status || 'completed', leaves: r.leaves || 0
+      status: r.status || 'completed', leaves: r.leaves || 0, rosterKey: r.rosterKey || ''
     };
   }
 

@@ -582,6 +582,7 @@
     clearWorkspace: clearWorkspace,
     isWorkspaceId: function (id) { return WS_RE.test(id || ''); },
     gvizUrl: gvizUrl,
+    fetchText: fetchText,
     parseSettings: parseSettings,
     formFromSettings: formFromSettings,
     form: function () { return formFromSettings(state.settings); },
