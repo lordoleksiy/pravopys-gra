@@ -2,10 +2,10 @@
  * game.js — режими гри (режим = параметр) і екран результату.
  *   training — тренування без оцінки (10 слів, зірки; «слабкі слова» частіше)
  *   quiz     — контрольна за темою (12 слів, оцінка 1–12) або контрольна вчителя (#/test/:id)
- *   fix      — «Виправити помилки»: лише слова з помилками, без оцінки
- * Жанр (ТЗ § 4.1) — спосіб показати ті самі слова: choose «Обери правильно», spot «Знайди помилку»,
- * type «Впиши літеру», speed «Швидкий раунд» (лише тренування). Тренування: #/play/training/:topic/:genre.
- * Урок на проекторі — після MVP (ТЗ § 5.6, § 16).
+ *   fix      — «Виправити помилки»: лише слова з помилками, кожне в тому самому жанрі, без оцінки
+ * Режим лише вибирає план (ТЗ § 4.1); питання збирає P.genres.assemble, а показує й перевіряє
+ * модуль жанру з реєстру (js/genres.js). Жанр зберігається в кожному питанні, а не в грі.
+ * Тренування: #/play/training/:topic/:genre. Урок на проекторі — після MVP (ТЗ § 5.6, § 16).
  *
  * Надійна контрольна (ТЗ § 7.4.1–7.4.2): активна контрольна живе в localStorage після кожної
  * відповіді; перезахід продовжує її; після останнього слова й під час виходу вона сама йде в outbox;
@@ -15,89 +15,18 @@
   'use strict';
 
   var esc = P.util.esc;
-  var NOTHING = P.util.NOTHING;
   var MODES = {
     training: { title: 'Тренування — без оцінки', graded: false },
     quiz: { title: 'Контрольна — оцінка вчителю', graded: true },
     fix: { title: 'Виправлення помилок', graded: false }
   };
-
-  var GENRES = {
-    choose: { title: 'Обери правильно', hint: 'вибрати літеру з 2–3 варіантів' },
-    spot: { title: 'Знайди помилку', hint: 'торкнутися слова з помилкою серед трьох', prompt: 'Торкнись слова з помилкою' },
-    type: { title: 'Впиши літеру', hint: 'вписати пропущене самому', prompt: 'Впиши пропущене' },
-    speed: { title: 'Швидкий раунд', hint: 'скільки правильних за 60 секунд' }
-  };
-  var QUIZ_GENRES = ['choose', 'spot', 'type'];
-  var TRAIN_GENRES = ['choose', 'spot', 'type', 'speed'];
-  var SPEED_MS = 60 * 1000;
-  var APOS = 'ʼ';
+  var GN = P.genres;
+  var shuffle = GN.shuffle;
+  function genreOf(q) { return GN.get(q && q.genre) || GN.get('choose'); }
 
   var G = null; // поточна гра
   var fixIds = null; // слова для «Виправити помилки» з щойно завершеної гри
   var STALE_MS = 30 * 60 * 1000; // незавершена контрольна закривається через 30 хв від останньої відповіді
-
-  /* ---------- вибірка слів ---------- */
-
-  function shuffle(a, rng) {
-    a = a.slice();
-    rng = rng || Math.random;
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = Math.floor(rng() * (i + 1));
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
-  }
-
-  /** Слова з 3 варіантами — наперед (стабільно), щоб оцінка була точнішою (ТЗ § 4, § 6). */
-  function threeFirst(list) {
-    return list.filter(function (w) { return w.options.length === 3; })
-      .concat(list.filter(function (w) { return w.options.length !== 3; }));
-  }
-
-  /**
-   * Випадкова вибірка n слів, де щонайменше share (30 %) — винятки (якщо їх вистачає).
-   * opts.preferThree — перевага словам з 3 варіантами; opts.first — слова, що мають потрапити першими
-   * («слабкі слова» в тренуванні).
-   */
-  function sample(pool, n, share, rng, opts) {
-    opts = opts || {};
-    n = Math.min(n, pool.length);
-    var forced = (opts.first || []).slice(0, Math.ceil(n / 2));
-    var forcedIds = {};
-    forced.forEach(function (w) { forcedIds[w.id] = 1; });
-    pool = pool.filter(function (w) { return !forcedIds[w.id]; });
-    var pick = opts.preferThree ? threeFirst : function (x) { return x; };
-    var ex = pick(shuffle(pool.filter(function (w) { return w.isException; }), rng));
-    var reg = pool.filter(function (w) { return !w.isException; });
-    var haveEx = forced.filter(function (w) { return w.isException; }).length;
-    var needEx = Math.max(0, Math.min(ex.length, Math.ceil(n * share) - haveEx, n - forced.length));
-    var chosen = forced.concat(ex.slice(0, needEx));
-    var rest = pick(shuffle(ex.slice(needEx).concat(reg), rng));
-    chosen = chosen.concat(rest.slice(0, n - chosen.length));
-    return shuffle(chosen, rng);
-  }
-
-  /**
-   * Підсумкова контрольна з кількох тем: слова порівну з кожної теми (залишок — випадковим темам),
-   * нестачу в малій темі добирають інші.
-   */
-  function sampleTopics(pool, topicIds, n, share) {
-    var by = {};
-    topicIds.forEach(function (id) { by[id] = pool.filter(function (w) { return w.topic === id; }); });
-    var ids = shuffle(topicIds.filter(function (id) { return by[id].length; }));
-    var quota = {}, left = Math.min(n, pool.length);
-    while (left > 0) {
-      var moved = false;
-      ids.forEach(function (id) {
-        if (left > 0 && (quota[id] || 0) < by[id].length) { quota[id] = (quota[id] || 0) + 1; left--; moved = true; }
-      });
-      if (!moved) break;
-    }
-    var out = [];
-    ids.forEach(function (id) { out = out.concat(sample(by[id], quota[id] || 0, share, null, { preferThree: true })); });
-    return shuffle(out);
-  }
 
   /* ---------- екрани гри ---------- */
 
@@ -134,41 +63,58 @@
           '<p><a class="btn btn-primary" href="#/play/training/' + encodeURIComponent(t.id) + '">Тренування</a></p>');
         return;
       }
-      ctx.pick = function () {
-        var pool = P.content.wordsOf(t.id, { admittedOnly: !c.allowUnverifiedInGraded });
-        return sample(pool, c.quizSize, c.exceptionShare, null, { preferThree: true });
-      };
+      // Контрольна за темою: quizSize × «Обери правильно» з допущених слів теми.
+      var ids = P.content.wordsOf(t.id, { admittedOnly: !c.allowUnverifiedInGraded }).map(function (w) { return w.id; });
+      ctx.plan = { blocks: [{ genre: 'choose', count: c.quizSize, items: ids, fixed: [] }] };
+      ctx.pick = function () { return GN.assemble(ctx.plan, { share: c.exceptionShare }); };
       renderNameForm(el, ctx, setScreen, c.quizSize);
       return;
     }
-    ctx.genre = TRAIN_GENRES.indexOf(genre) >= 0 ? genre : 'choose';
+    // Тренування: один блок у жанрі, який обрав учень, з усіх слів теми.
+    ctx.genre = GN.list({ training: true }).indexOf(genre) >= 0 ? genre : 'choose';
     var all = P.content.wordsOf(t.id);
-    if (ctx.genre === 'speed') { begin(el, ctx, setScreen, {}, shuffle(all)); return; }
-    var weak = shuffle(all.filter(function (w) { return P.progress.isWeak(w.id); }));
-    begin(el, ctx, setScreen, {}, sample(all, c.trainingSize, c.exceptionShare, null, { first: weak }));
+    var block = { genre: ctx.genre, count: c.trainingSize, words: all, items: [], fixed: [], preferThree: false };
+    if (GN.get(ctx.genre).timed) block.all = true;
+    else block.first = shuffle(all.filter(function (w) { return P.progress.isWeak(w.id); }));
+    begin(el, ctx, setScreen, {}, GN.assemble({ blocks: [block] }, { share: c.exceptionShare }));
   }
 
-  /** «Виправити помилки»: слова з помилками щойно завершеної гри або всі «слабкі слова» теми. */
+  /** «Виправити помилки»: закріплені слова з помилками щойно завершеної гри (кожне в тому самому жанрі) або «слабкі слова». */
   function startFix(el, topicId, setScreen) {
     var t = topicId && topicId !== 'all' ? P.content.topic(topicId) : null;
-    var words;
+    var picks;
     if (fixIds && fixIds.length) {
-      words = fixIds.map(function (id) { return P.content.word(id); }).filter(Boolean);
+      picks = fixIds.map(function (m) {
+        var g = m.genre && GN.get(m.genre) && !GN.get(m.genre).timed ? m.genre : 'choose';
+        return { w: P.content.word(m.wordId), genre: g };
+      }).filter(function (x) { return x.w; });
     } else {
       var weak = P.progress.weak();
-      words = P.content.state.data.words.filter(function (w) { return weak[w.id] && (!t || w.topic === t.id); });
+      picks = P.content.state.data.words.filter(function (w) { return weak[w.id] && (!t || w.topic === t.id); })
+        .map(function (w) { return { w: w, genre: 'choose' }; });
     }
     fixIds = null;
-    var first = t || (words[0] && P.content.topic(words[0].topic)) || P.content.topics()[0];
+    var first = t || (picks[0] && P.content.topic(picks[0].w.topic)) || P.content.topics()[0];
     if (!first) { location.replace('#/'); return; }
     var ctx = { topic: first, title: t ? t.title : 'Мої помилки', mode: 'fix',
       back: t ? '#/topic/' + encodeURIComponent(t.id) : '#/', topicIds: t ? [t.id] : [], quizId: '', key: '' };
-    if (!words.length) {
+    if (!picks.length) {
       stub(ctx, setScreen, '<div class="card notice"><p>Помилок для виправлення немає. Так тримати!</p></div>' +
         '<p><a class="btn btn-primary" href="' + ctx.back + '">Назад</a></p>');
       return;
     }
-    begin(el, ctx, setScreen, {}, shuffle(words).slice(0, 12));
+    // План: для кожного жанру — блок із закріпленими словами.
+    picks = shuffle(picks).slice(0, 12);
+    var by = {}, order = [];
+    picks.forEach(function (x) {
+      if (!by[x.genre]) { by[x.genre] = []; order.push(x.genre); }
+      by[x.genre].push(x.w);
+    });
+    var plan = { blocks: order.map(function (g) {
+      var ids = by[g].map(function (w) { return w.id; });
+      return { genre: g, count: ids.length, items: ids, fixed: ids, words: by[g] };
+    }) };
+    begin(el, ctx, setScreen, {}, shuffle(GN.assemble(plan)));
   }
 
   /** #/test/:id — контрольна вчителя (ТЗ § 4, § 5.2). */
@@ -178,7 +124,7 @@
     var first = q && P.content.topic(q.topics[0] || ((P.content.word(q.wordIds[0]) || {}).topic));
     var ctx = { topic: first || P.content.topics()[0] || { id: '', hex: '#2457E6', on: '#FFFFFF' },
       title: q ? q.title : 'Контрольна', mode: 'quiz', back: '#/', quizId: testId,
-      topicIds: q ? q.topics : [], key: 'test:' + testId, genre: q ? q.genre : 'choose' };
+      topicIds: q ? q.topics : [], key: 'test:' + testId };
     if (!q) {
       var loading = st.sheet.status === 'loading' || (st.sheet.status === 'off' && P.content.workspace());
       stub(ctx, setScreen, '<div class="card notice"><p>' + (loading ? 'Завантажуємо контрольну…' :
@@ -190,21 +136,20 @@
       return;
     }
     var c = P.content.cfg();
+    // Контрольна вчителя: збережений план (§ 9.1); рядок без plan читається як один блок.
+    ctx.plan = q.plan;
     ctx.pick = function () {
-      if (q.wordIds.length) {
-        // Перелік учителя: якщо він більший за кількість — кожен учень отримує свою вибірку з нього,
-        // інакше всі отримують ті самі слова в різному порядку (ТЗ § 4, § 9.5).
-        var list = q.wordIds.map(function (id) { return P.content.word(id); })
-          .filter(function (w) { return w && (w.admitted || c.allowUnverifiedInGraded); });
-        return list.length > q.size ? sample(list, q.size, c.exceptionShare, null, { preferThree: true }) : shuffle(list);
-      }
-      var pool = P.content.state.data.words.filter(function (w) {
-        return q.topics.indexOf(w.topic) >= 0 && (w.admitted || c.allowUnverifiedInGraded);
-      });
-      return q.topics.length > 1 ? sampleTopics(pool, q.topics, q.size, c.exceptionShare)
-        : sample(pool, q.size, c.exceptionShare, null, { preferThree: true });
+      return GN.assemble(q.plan, { share: c.exceptionShare,
+        admitted: function (w) { return w.admitted || c.allowUnverifiedInGraded; } });
     };
     renderNameForm(el, ctx, setScreen, q.size);
+  }
+
+  /** «, жанри: Обери правильно × 6, Знайди помилку × 3» — лише якщо є не лише «Обери правильно». */
+  function planGenresHint(plan) {
+    if (!plan || !plan.blocks.some(function (b) { return b.genre !== 'choose'; })) return '';
+    if (plan.blocks.length === 1) return ', жанр «' + genreOf(plan.blocks[0]).title + '»';
+    return ', жанри: ' + plan.blocks.map(function (b) { return genreOf(b).title + ' × ' + b.count; }).join(', ');
   }
 
   function renderNameForm(el, ctx, setScreen, size) {
@@ -215,7 +160,7 @@
     setScreen('start', '<div style="' + P.ui.topicStyle(ctx.topic) + '">' + bar(ctx) +
       '<form class="card form" id="start-form" novalidate>' +
       '<h1 class="form-title">' + (ctx.quizId ? esc(ctx.title) : 'Контрольна') + '</h1>' +
-      '<p class="hint">' + size + ' слів' + (ctx.genre && ctx.genre !== 'choose' ? ', жанр «' + GENRES[ctx.genre].title + '»' : '') +
+      '<p class="hint">' + size + ' слів' + planGenresHint(ctx.plan) +
       '. Оцінка за 12-бальною шкалою' +
       (ws ? ', результат можна надіслати вчителю.' : '.') + '</p>' +
       '<label class="field"><span>Прізвище та імʼя</span>' +
@@ -274,10 +219,10 @@
       return;
     }
     stop();
-    var genre = ctx.genre || 'choose';
-    words = prepare(words, genre);
+    // words — питання (assemble): знімок слова + genre + дані жанру.
+    var timed = GN.get(words[0].genre) && GN.get(words[0].genre).timed;
     G = {
-      el: el, setScreen: setScreen, ctx: ctx, topic: ctx.topic, mode: ctx.mode, genre: genre, words: words, i: 0, answers: [],
+      el: el, setScreen: setScreen, ctx: ctx, topic: ctx.topic, mode: ctx.mode, timed: timed || 0, words: words, i: 0, answers: [],
       locked: false, name: who.name || '', className: who.className || '', streak: 0,
       version: P.content.version(), startedAt: Date.now()
     };
@@ -287,63 +232,52 @@
         topicIds: ctx.topicIds || [], name: G.name, className: G.className, rosterKey: who.rosterKey || '',
         attempt: P.progress.nextAttempt(ctx.key || ('topic:' + ctx.topic.id)), version: G.version,
         ws: (P.content.workspace() || {}).id || '',
-        genre: genre, words: words.map(snap), answers: [], startedAt: G.startedAt, lastAt: G.startedAt, leaves: 0, beaconN: -1
+        words: words, answers: [], startedAt: G.startedAt, lastAt: G.startedAt, leaves: 0, beaconN: -1
       };
+      // Обмеження часу з плану (§ 9.1): коли минає, контрольна завершується, слова без відповіді — неправильні.
+      if (ctx.plan && ctx.plan.minutes > 0) G.quiz.deadline = G.startedAt + ctx.plan.minutes * 60000;
       saveActive(G.quiz);
+      startClock();
     }
-    if (genre === 'speed') {
+    if (G.timed) {
       G.pool = words.slice();
-      G.endAt = Date.now() + SPEED_MS;
+      G.endAt = Date.now() + G.timed * 1000;
       G.timer = setInterval(tick, 250);
     }
     document.addEventListener('keydown', onKey);
     renderQuestion();
   }
 
-  /* ---------- жанри (ТЗ § 4.1) ---------- */
-
-  /** «Знайди помилку»: кожне слово стає трійкою — воно з помилкою й два правильні слова тієї ж теми. */
-  function prepare(words, genre) {
-    if (genre !== 'spot') return words;
-    return words.map(function (w) { var s = snap(w); s.spot = makeSpot(w); return s; });
+  /** Годинник контрольної з обмеженням часу. */
+  function startClock() {
+    if (!G || !G.quiz || !G.quiz.deadline) return;
+    G.clock = setInterval(clockTick, 500);
   }
 
-  function spell(w, opt) { return w.display.replace('_', opt === NOTHING ? '' : opt); }
-
-  function makeSpot(w) {
-    var wrongs = w.options.filter(function (o) { return o !== w.answer; });
-    var wrong = spell(w, wrongs[Math.floor(Math.random() * wrongs.length)]);
-    function others(list) {
-      return list.filter(function (x) { return x.id !== w.id && x.full !== w.full && x.full !== wrong; });
-    }
-    // Правильні слова-сусіди — лише перевірені (вони показуються як зразок написання).
-    var pool = others(P.content.wordsOf(w.topic, { admittedOnly: true }));
-    if (pool.length < 2) pool = others(P.content.wordsOf(w.topic));
-    if (pool.length < 2) pool = others(P.content.state.data.words.filter(function (x) { return x.admitted; }));
-    var seen = {}, picks = [];
-    shuffle(pool).forEach(function (x) { if (picks.length < 2 && !seen[x.full]) { seen[x.full] = 1; picks.push(x.full); } });
-    var items = shuffle([wrong].concat(picks));
-    return { items: items, wrong: items.indexOf(wrong) };
+  function clockText() {
+    var left = Math.max(0, G.quiz.deadline - Date.now()), sec = Math.ceil(left / 1000);
+    return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2);
   }
 
-  /** Вписане учнем: апостроф будь-яким символом, без пробілів і регістру. */
-  function normTyped(s, keepCase) {
-    var v = String(s || '').replace(/\s+/g, '').replace(/['’`]/g, APOS);
-    return keepCase ? v : v.toLowerCase();
+  function clockTick() {
+    if (!G || !G.quiz || !G.quiz.deadline || G.done) return;
+    var el = document.getElementById('quiz-clock');
+    if (el) el.textContent = clockText();
+    if (Date.now() >= G.quiz.deadline) timeUp();
   }
 
-  /** Регістр важливий, якщо варіанти відрізняються лише ним (тема «Велика буква»: «Д | д»). */
-  function caseMatters(w) {
-    var a = String(w.answer || '');
-    return (w.options || []).some(function (o) { return o !== a && o.toLowerCase() === a.toLowerCase(); });
+  /** Час минув: контрольна надсилається як є. */
+  function timeUp() {
+    var r = G.result || closeQuiz(G.quiz, 'unfinished', true);
+    showResult(r);
   }
 
-  /** «Швидкий раунд»: таймер; слова теми йдуть по колу. */
+  /** «Швидкий раунд» (жанр з timed): таймер; слова теми йдуть по колу. */
   function tick() {
-    if (!G || G.genre !== 'speed') return;
+    if (!G || !G.timed) return;
     var left = Math.max(0, G.endAt - Date.now());
     var fill = document.getElementById('time-fill'), sec = document.getElementById('time-left');
-    if (fill) fill.style.width = (100 * left / SPEED_MS) + '%';
+    if (fill) fill.style.width = (100 * left / (G.timed * 1000)) + '%';
     if (sec) sec.textContent = Math.ceil(left / 1000) + ' с';
     if (!left) finish();
   }
@@ -353,13 +287,6 @@
   function activeQuiz() { return P.store.get('activeQuiz', null); }
   function saveActive(a) { P.store.set('activeQuiz', a); }
   function clearActive() { P.store.remove('activeQuiz'); }
-
-  /** Знімок слова: контрольна продовжується й оцінюється, навіть якщо Таблиця ще не завантажилась. */
-  function snap(w) {
-    return { id: w.id, topic: w.topic, display: w.display, options: w.options.slice(), answer: w.answer, full: w.full,
-      explanation: w.explanation, paragraph: w.paragraph, emoji: w.emoji || '', isException: !!w.isException,
-      spot: w.spot || null };
-  }
 
   function quizHref(a) {
     return a.quizId ? '#/test/' + encodeURIComponent(a.quizId) : '#/play/quiz/' + encodeURIComponent(a.topicId);
@@ -371,17 +298,24 @@
     if (!a || a.key !== key || !a.words || !a.words.length) return false;
     if (a.answers.length >= a.words.length) { closeQuiz(a, 'completed'); return false; }
     stop();
+    if (a.deadline && Date.now() >= a.deadline) {
+      P.game.last = closeQuiz(a, 'unfinished', true);
+      location.replace('#/result');
+      return true;
+    }
     var t = P.content.topic(a.topicId) || { id: a.topicId, title: a.title, hex: '#2457E6', on: '#FFFFFF' };
-    var ctx = { topic: t, title: a.title, mode: 'quiz', back: a.back, topicIds: a.topicIds, quizId: a.quizId, key: a.key,
-      genre: a.genre || 'choose' };
+    // Активна контрольна до 2.6 мала один жанр на всю гру (a.genre) — переносимо його в кожне питання.
+    a.words.forEach(function (q) { if (!q.genre) q.genre = a.genre || 'choose'; });
+    var ctx = { topic: t, title: a.title, mode: 'quiz', back: a.back, topicIds: a.topicIds, quizId: a.quizId, key: a.key };
     var streak = 0;
     for (var k = a.answers.length - 1; k >= 0 && a.answers[k].correct; k--) streak++;
     G = {
-      el: el, setScreen: setScreen, ctx: ctx, topic: t, mode: 'quiz', genre: ctx.genre, words: a.words, i: a.answers.length,
+      el: el, setScreen: setScreen, ctx: ctx, topic: t, mode: 'quiz', timed: 0, words: a.words, i: a.answers.length,
       answers: a.answers.slice(), locked: false, name: a.name, className: a.className, streak: streak,
       version: a.version, startedAt: a.startedAt, quiz: a
     };
     document.addEventListener('keydown', onKey);
+    startClock();
     renderQuestion();
     return true;
   }
@@ -389,31 +323,45 @@
   /** Запис результату з активної контрольної; слова без відповіді — неправильні (ТЗ § 7.4.1). */
   function resultOf(a, status) {
     var byId = {};
-    a.words.forEach(function (w) { byId[w.id] = w; });
+    a.words.forEach(function (q) { if (!q.genre) q.genre = a.genre || 'choose'; byId[q.id] = q; });
     var correct = a.answers.filter(function (x) { return x.correct; }).length;
     var total = a.words.length;
     var r = {
-      id: 'r' + Date.now().toString(36), mode: 'quiz', genre: a.genre || 'choose', status: status, leaves: a.leaves || 0,
+      id: 'r' + Date.now().toString(36), mode: 'quiz', genres: genresOf(a.words), status: status, leaves: a.leaves || 0,
       topicId: a.topicId, topicTitle: a.title, quizId: a.quizId || '', topics: (a.topicIds || []).join(';'), back: a.back,
       total: total, correct: correct, answered: a.answers.length,
-      wordIds: a.answers.map(function (x) { return x.wordId; }),
+      wordIds: a.answers.map(function (x, k) { return GN.wordKey(a.words[k] || byId[x.wordId]); }),
       mistakes: a.answers.filter(function (x) { return !x.correct; }).map(function (x) {
-        var w = byId[x.wordId];
-        return { wordId: w.id, display: w.display, answer: w.answer, full: w.full, chosen: x.chosen,
-          explanation: w.explanation, paragraph: w.paragraph };
+        return mistakeOf(byId[x.wordId], x);
       }),
       date: P.grade.today(new Date(a.lastAt || Date.now())), ts: Date.now(), version: a.version,
       name: a.name, className: a.className, attempt: a.attempt, rosterKey: a.rosterKey || ''
     };
-    r.g = P.grade.guessRate(a.words, a.genre);
+    r.g = P.grade.guessRate(a.words);
     r.score = P.grade.grade(correct, total, r.g);
     r.check = P.grade.checkCode({ name: r.name, quiz: r.quizId, topic: r.topicId, score: r.score, date: r.date });
     return r;
   }
 
+  /** Помилка для результату: слово, жанр і обране (жанр сам каже, яке слово й що обрано). */
+  function mistakeOf(q, x) {
+    var m = genreOf(q).mistake(q, x);
+    var w = q.id === m.wordId ? q : (P.content.word(m.wordId) || q);
+    return { wordId: w.id, genre: q.genre || 'choose', display: w.display, answer: w.answer, full: w.full, chosen: m.chosen,
+      explanation: w.explanation, paragraph: w.paragraph };
+  }
+
+  /** Жанри питань у порядку появи. */
+  function genresOf(qs) {
+    var out = [];
+    qs.forEach(function (q) { var g = q.genre || 'choose'; if (out.indexOf(g) < 0) out.push(g); });
+    return out;
+  }
+
   /** Закриває контрольну: результат — в outbox (якщо є куди) і надсилається сам. */
-  function closeQuiz(a, status) {
+  function closeQuiz(a, status, timeout) {
     var r = resultOf(a, status);
+    if (timeout) r.timeout = true;
     clearActive();
     if (a.ws) {
       r.outboxId = P.outbox.enqueue(payloadOf(r), a.ws).id;
@@ -427,7 +375,8 @@
   function sweep() {
     var a = activeQuiz();
     if (!a || (G && G.quiz)) return;
-    if (Date.now() - (a.lastAt || a.startedAt || 0) >= STALE_MS) closeQuiz(a, 'unfinished');
+    // Контрольну, у якої минув час, закриває перезахід (учень бачить результат), а тут — лише давно покинуту.
+    if (Date.now() - (a.lastAt || a.startedAt || 0) >= STALE_MS) closeQuiz(a, 'unfinished', !!(a.deadline && Date.now() >= a.deadline));
   }
 
   /** Вкладка закривається чи йде у фон: поточний стан летить учителю як «не завершено». */
@@ -497,12 +446,12 @@
   }
 
   function renderQuestion() {
-    var t = G.topic, w = G.words[G.i], n = G.words.length, genre = G.genre;
+    var t = G.topic, w = G.words[G.i], n = G.words.length, gd = genreOf(w);
     var progress;
-    if (genre === 'speed') {
+    if (G.timed) {
       var left = Math.max(0, G.endAt - Date.now());
       progress = '<div class="progress timebar" role="timer" aria-label="Залишилось часу"><span class="time-fill" id="time-fill" style="width:' +
-        (100 * left / SPEED_MS) + '%"></span></div>';
+        (100 * left / (G.timed * 1000)) + '%"></span></div>';
     } else {
       var segs = '';
       for (var k = 0; k < n; k++) {
@@ -512,35 +461,9 @@
       progress = '<div class="progress" role="progressbar" aria-label="Прогрес" aria-valuemin="0" aria-valuemax="' + n +
         '" aria-valuenow="' + G.i + '">' + segs + '</div>';
     }
-    var i = w.display.indexOf('_');
-    var before = w.display.slice(0, i), after = w.display.slice(i + 1);
-    var wordHtml = '<div class="word" id="word" aria-label="Слово з пропуском: ' + esc(before) + ' … ' + esc(after) + '">' +
-      '<span>' + esc(before) + '</span><span class="gap" id="gap"><span class="gap-fill" id="gap-fill"></span></span>' +
-      '<span>' + esc(after) + '</span></div>';
-    var answers;
-    if (genre === 'spot') {
-      wordHtml = '';
-      answers = '<div class="answers answers-spot" id="answers">' + w.spot.items.map(function (txt, idx) {
-        return '<button class="btn btn-answer btn-spot" type="button" data-i="' + idx + '" aria-label="' + esc(txt) +
-          ' (клавіша ' + (idx + 1) + ')"><span class="key-hint" aria-hidden="true">' + (idx + 1) + '</span>' + esc(txt) + '</button>';
-      }).join('') + '</div>';
-    } else if (genre === 'type') {
-      answers = '<form class="type-form" id="type-form" autocomplete="off" novalidate>' +
-        '<input class="type-input" id="type-input" maxlength="4" lang="uk" autocapitalize="off" autocorrect="off" spellcheck="false" ' +
-        'aria-label="Пропущена літера" enterkeyhint="done">' +
-        '<div class="type-keys"><button class="btn btn-milk" type="button" id="type-apos" aria-label="Апостроф">ʼ</button>' +
-        '<button class="btn btn-milk" type="button" id="type-nothing">нічого</button>' +
-        '<button class="btn btn-primary" type="submit" id="type-ok">Перевірити</button></div></form>';
-    } else {
-      answers = '<div class="answers answers-' + w.options.length + '" id="answers">' + w.options.map(function (o, idx) {
-        return '<button class="btn btn-answer" type="button" data-i="' + idx + '" aria-label="' +
-          esc(P.ui.optionAria(o)) + ' (клавіша ' + (idx + 1) + ')">' +
-          '<span class="key-hint" aria-hidden="true">' + (idx + 1) + '</span>' +
-          '<span class="opt' + (o === NOTHING ? ' opt-nothing' : '') + '">' + esc(P.ui.optionLabel(o)) + '</span></button>';
-      }).join('') + '</div>';
-    }
-    var chip = genre === 'speed' ? GENRES.speed.title + ' — 60 с'
-      : MODES[G.mode].title + (genre !== 'choose' ? ' · ' + GENRES[genre].title : '');
+    var view = gd.render(w);
+    var chip = G.timed ? gd.title + ' — ' + G.timed + ' с'
+      : MODES[G.mode].title + (w.genre && w.genre !== 'choose' ? ' · ' + gd.title : '');
 
     G.setScreen('play',
       '<div class="play" style="' + P.ui.topicStyle(t) + '">' +
@@ -548,72 +471,39 @@
       '<div class="stage"><span class="deco deco-c" aria-hidden="true"></span><span class="deco deco-s" aria-hidden="true"></span>' +
       '<span class="deco deco-t" aria-hidden="true"></span>' +
       '<span class="mode-chip chip">' + esc(chip) + '</span>' +
-      (GENRES[genre].prompt ? '<p class="genre-prompt">' + esc(GENRES[genre].prompt) + '</p>' : '') +
+      (gd.prompt ? '<p class="genre-prompt">' + esc(gd.prompt) + '</p>' : '') +
       // Емоджі ілюструє значення слова, а не підказує написання (ТЗ § 5.4); у «Знайди помилку» воно видало б слово.
-      (w.emoji && genre !== 'spot' ? '<span class="play-emoji" aria-hidden="true">' + esc(w.emoji) + '</span>' : '') +
-      wordHtml + '</div>' + answers +
+      (w.emoji && !gd.noEmoji ? '<span class="play-emoji" aria-hidden="true">' + esc(w.emoji) + '</span>' : '') +
+      (view.word || '') + '</div>' + view.answers +
       '<div class="panel" id="panel" aria-live="polite"></div>' +
       '</div>');
 
-    Array.prototype.forEach.call(document.querySelectorAll('.btn-answer'), function (b) {
-      b.addEventListener('click', function () { answer(parseInt(b.getAttribute('data-i'), 10)); });
-    });
-    if (genre === 'type') bindType();
+    gd.bind(w, answer);
     if (G.quiz) document.querySelector('.play-bar .back').addEventListener('click', askQuit);
   }
 
   function countHtml() {
-    if (G.genre === 'speed') {
+    if (G.timed) {
       var ok = G.answers.filter(function (a) { return a.correct; }).length;
       return '✓ ' + ok + ' · <span id="time-left">' + Math.ceil(Math.max(0, G.endAt - Date.now()) / 1000) + ' с</span>';
     }
-    return streakChip() + (G.i + 1) + ' / ' + G.words.length;
+    return streakChip() + (G.quiz && G.quiz.deadline ? '<span class="quiz-clock" id="quiz-clock" role="timer" aria-label="Залишилось часу">' +
+      clockText() + '</span> · ' : '') + (G.i + 1) + ' / ' + G.words.length;
   }
 
-  /** «Впиши літеру»: вписане видно в пропуску одразу; кнопки «ʼ» і «нічого» — для телефонної клавіатури. */
-  function bindType() {
-    var form = document.getElementById('type-form'), input = document.getElementById('type-input');
-    var fill = document.getElementById('gap-fill');
-    var keep = caseMatters(G.words[G.i]);
-    function show() { fill.textContent = normTyped(input.value, keep); }
-    input.addEventListener('input', show);
-    document.getElementById('type-apos').addEventListener('click', function () {
-      input.value += APOS;
-      show();
-      input.focus();
-    });
-    document.getElementById('type-nothing').addEventListener('click', function () { answer(NOTHING); });
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var v = normTyped(input.value, keep);
-      if (!v) { input.focus(); return; }
-      answer(v);
-    });
-    setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }, 30);
-  }
-
-  /** choice — номер кнопки (choose, spot, speed) або вписане (type). */
+  /** choice — те, що жанр передав з bind: номер кнопки або вписане. */
   function answer(choice) {
     if (!G || G.locked) return;
-    var w = G.words[G.i], genre = G.genre;
-    var chosen, correct;
-    if (genre === 'type') {
-      chosen = choice;
-      correct = chosen === normTyped(w.answer, caseMatters(w)) || (chosen === NOTHING && w.answer === NOTHING);
-    } else if (genre === 'spot') {
-      chosen = w.spot.items[choice];
-      if (chosen == null) return;
-      correct = choice === w.spot.wrong;
-    } else {
-      chosen = w.options[choice];
-      if (chosen == null) return;
-      correct = chosen === w.answer;
-    }
+    var w = G.words[G.i], gd = genreOf(w);
+    var res = gd.check(w, choice);
+    if (!res) return;
+    var chosen = res.chosen, correct = res.correct;
     G.locked = true;
+    var m = gd.mistake(w, res);
     var newCard = false;
     if (correct && w.isException) newCard = P.progress.addCard(w.id);
     G.answers.push({ wordId: w.id, chosen: chosen, correct: correct });
-    var last = genre !== 'speed' && G.i === G.words.length - 1;
+    var last = !G.timed && G.i === G.words.length - 1;
     if (G.quiz) {
       // Відповідь одразу в localStorage: перезахід продовжить з наступного слова, змінити її не можна.
       G.quiz.answers = G.answers.slice();
@@ -623,37 +513,24 @@
       if (last) { G.result = closeQuiz(G.quiz, 'completed'); G.done = true; }
     }
     G.streak = correct ? G.streak + 1 : 0;
-    P.progress.recordAnswer(w.id, correct);
+    P.progress.recordAnswer(m.wordId, correct);
     var count = document.querySelector('.play-count');
     if (count) count.innerHTML = countHtml();
 
-    // кнопки
-    Array.prototype.forEach.call(document.querySelectorAll('.btn-answer'), function (b) {
-      var k = parseInt(b.getAttribute('data-i'), 10);
-      b.disabled = true;
-      if (genre === 'spot') {
-        if (k === w.spot.wrong) b.classList.add('is-answer');
-        else if (k === choice) b.classList.add('is-wrong');
-      } else {
-        var o = w.options[k];
-        if (o === w.answer) b.classList.add('is-answer');
-        if (o === chosen && !correct) b.classList.add('is-wrong');
-      }
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('#type-form input, #type-form button'), function (x) { x.disabled = true; });
+    gd.mark(w, res);
 
     // слово: орфограма «вскакує» в комірку або комірка закривається
     var gap = document.getElementById('gap'), fill = document.getElementById('gap-fill');
     var wordEl = document.getElementById('word');
     if (gap) {
-      if (w.answer === NOTHING) { fill.textContent = ''; gap.classList.add('gap-close'); }
+      if (w.answer === P.util.NOTHING) { fill.textContent = ''; gap.classList.add('gap-close'); }
       else { fill.textContent = w.answer; gap.classList.add('gap-filled'); }
       wordEl.classList.add(correct ? 'word-ok' : 'word-bad');
       wordEl.setAttribute('aria-label', 'Правильно пишемо: ' + w.full);
     }
 
-    // «Швидкий раунд»: без пояснень, одразу далі (на помилці — коротка пауза, щоб побачити правильне).
-    if (genre === 'speed') {
+    // На час: без пояснень, одразу далі (на помилці — коротка пауза, щоб побачити правильне).
+    if (G.timed) {
       var cur = G;
       setTimeout(function () { if (G === cur) advance(); }, correct ? 350 : 1100);
       return;
@@ -661,15 +538,14 @@
 
     // панель фідбеку
     var panel = document.getElementById('panel');
-    var chosenLine = genre === 'spot' ? 'Ти торкнувся(-лась): «' + esc(chosen) + '» — це слово написане правильно'
-      : (genre === 'type' ? 'Ти вписав(-ла): «' : 'Ти обрав(-ла): «') + esc(P.ui.optionLabel(chosen)) + '»';
+    var chosenLine = gd.chosenLine ? gd.chosenLine(w, res) : 'Ти обрав(-ла): «' + esc(P.ui.optionLabel(chosen)) + '»';
     panel.className = 'panel panel-show ' + (correct ? 'panel-ok' : 'panel-bad');
     panel.innerHTML =
       '<div class="panel-head"><span class="panel-mark" aria-hidden="true">' + (correct ? '✓' : '✗') + '</span>' +
       '<span class="sr-only">' + (correct ? 'Правильно.' : 'Неправильно. Правильно:') + '</span>' +
       '<span class="panel-word">' + P.ui.wordFull(w) + '</span></div>' +
       '<div class="panel-card">' +
-      (genre === 'spot' ? '<p class="panel-chosen">З помилкою було: «' + esc(w.spot.items[w.spot.wrong]) + '»</p>' : '') +
+      (gd.feedback ? gd.feedback(w, res) : '') +
       '<p>' + esc(w.explanation) + '</p>' + P.ui.paraBadge(w.paragraph) +
       (!correct ? '<p class="panel-chosen">' + chosenLine + '</p>' : '') +
       (newCard ? '<p class="new-card"><span class="chip chip-card">Нова картка в колекції</span></p>' : '') +
@@ -683,7 +559,7 @@
   function advance() {
     if (!G || !G.locked) return;
     if (G.result) { showResult(G.result); return; }
-    if (G.genre === 'speed') {
+    if (G.timed) {
       if (Date.now() >= G.endAt) { finish(); return; }
       // Слова йдуть по колу; нове коло перемішується так, щоб слово не повторилося одразу.
       if (G.i + 1 >= G.words.length) {
@@ -700,10 +576,11 @@
 
   function onKey(e) {
     if (!G || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (!G.locked && G.genre !== 'type' && /^[1-3]$/.test(e.key)) {
+    var gd = genreOf(G.words[G.i]);
+    if (!G.locked && gd.keys && /^[1-9]$/.test(e.key)) {
       e.preventDefault();
       answer(parseInt(e.key, 10) - 1);
-    } else if (G.locked && G.genre !== 'speed' && (e.key === 'Enter' || e.key === ' ')) {
+    } else if (G.locked && !G.timed && (e.key === 'Enter' || e.key === ' ')) {
       if (document.activeElement && document.activeElement.id === 'next') return; // кнопка сама обробить
       e.preventDefault();
       advance();
@@ -715,6 +592,7 @@
     document.removeEventListener('keydown', onKey);
     countLeave();
     if (G && G.timer) clearInterval(G.timer);
+    if (G && G.clock) clearInterval(G.clock);
     G = null;
   }
 
@@ -724,30 +602,24 @@
   function finish() {
     var g = G, ctx = g.ctx, t = g.topic;
     var correct = g.answers.filter(function (a) { return a.correct; }).length;
-    var total = g.genre === 'speed' ? g.answers.length : g.words.length;
+    var total = g.timed ? g.answers.length : g.words.length;
     var seen = {};
-    var byId = {};
-    g.words.forEach(function (w) { byId[w.id] = w; });
     var r = {
       id: 'r' + Date.now().toString(36),
-      mode: g.mode, genre: g.genre, topicId: t.id, topicTitle: ctx.title, quizId: ctx.quizId || '',
+      mode: g.mode, genre: g.ctx.genre || '', genres: genresOf(g.words), topicId: t.id, topicTitle: ctx.title, quizId: ctx.quizId || '',
       topics: (ctx.topicIds || []).join(';'), back: ctx.back,
       total: total, correct: correct,
-      wordIds: g.answers.map(function (a) { return a.wordId; }),
+      wordIds: g.answers.map(function (a, k) { return GN.wordKey(g.words[k]); }),
       // У «Швидкому раунді» слова йдуть по колу — кожна помилка в списку один раз.
-      mistakes: g.answers.filter(function (a) {
-        if (a.correct || seen[a.wordId]) return false;
-        seen[a.wordId] = 1;
+      mistakes: g.answers.map(function (a, k) { return a.correct ? null : mistakeOf(g.words[k], a); }).filter(function (m) {
+        if (!m || seen[m.genre + ':' + m.wordId]) return false;
+        seen[m.genre + ':' + m.wordId] = 1;
         return true;
-      }).map(function (a) {
-        var w = byId[a.wordId];
-        return { wordId: w.id, display: w.display, answer: w.answer, full: w.full, chosen: a.chosen,
-          explanation: w.explanation, paragraph: w.paragraph };
       }),
       date: P.grade.today(), ts: Date.now(), version: g.version,
       name: g.name, className: g.className
     };
-    if (g.genre === 'speed') {
+    if (g.timed) {
       // Рекорд на пристрої — окремо для кожної теми (ТЗ § 4.1).
       var rec = P.store.get('speedRecord', {}) || {};
       r.record = Math.max(rec[t.id] || 0, correct);
@@ -827,6 +699,14 @@
       }).join('') + '</ul></section>';
   }
 
+  /** « · Знайди помилку» або « · 3 жанри»; «Обери правильно» сам по собі не підписується. */
+  function genresKicker(r) {
+    var gs = r.genres || (r.genre ? [r.genre] : []);
+    if (gs.length > 1) return ' · ' + gs.length + ' ' + P.ui.plural(gs.length, 'жанр', 'жанри', 'жанрів');
+    var d = gs[0] && gs[0] !== 'choose' && GN.get(gs[0]);
+    return d ? ' · ' + esc(d.title) : '';
+  }
+
   function renderResult(el, setScreen) {
     var r = P.game.last || P.progress.lastResult();
     if (!r) {
@@ -845,7 +725,7 @@
     function bindFix() {
       var b = document.getElementById('fix-btn');
       if (b) b.addEventListener('click', function () {
-        fixIds = r.mistakes.map(function (m) { return m.wordId; });
+        fixIds = r.mistakes.map(function (m) { return { wordId: m.wordId, genre: m.genre || r.genre || 'choose' }; });
         location.hash = '#/play/fix/' + encodeURIComponent(r.quizId ? 'all' : r.topicId);
       });
     }
@@ -858,9 +738,9 @@
         '<div style="' + style + '">' +
         '<article class="cert" aria-label="Результат контрольної">' +
         '<div class="cert-top">' + P.ui.topicIllus(t, 'cert-illus') +
-        '<div><div class="cert-kicker">Контрольна' + (r.genre && r.genre !== 'choose' ? ' · ' + esc(GENRES[r.genre].title) : '') +
+        '<div><div class="cert-kicker">Контрольна' + genresKicker(r) +
         (r.attempt > 1 ? ' · спроба ' + r.attempt : '') +
-        (r.status === 'unfinished' ? ' · не завершено' : '') + '</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
+        (r.timeout ? ' · час вийшов' : r.status === 'unfinished' ? ' · не завершено' : '') + '</div><div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
         '<div class="grade-wrap"><span class="grade">' + r.score + '</span><span class="grade-of">балів<br>з 12</span></div>' +
         '<div class="level"><span class="chip chip-level">' + esc(lv.name) + ' рівень</span> <span class="level-msg">' + esc(lv.msg) + '</span></div>' +
         '<dl class="cert-meta">' +
@@ -895,12 +775,12 @@
         '<article class="cert cert-train" aria-label="Результат тренування">' +
         '<div class="cert-top">' + P.ui.topicIllus(t, 'cert-illus') +
         '<div><div class="cert-kicker">' + (r.mode === 'fix' ? 'Виправлення помилок' : 'Тренування' +
-        (r.genre && r.genre !== 'choose' && GENRES[r.genre] ? ' · ' + esc(GENRES[r.genre].title) : '')) + '</div>' +
+        genresKicker(r)) + '</div>' +
         '<div class="cert-topic">' + esc(r.topicTitle) + '</div></div></div>' +
         (r.stars ? '<div class="big-stars" aria-label="' + r.stars + ' з 3 зірок">' +
         [1, 2, 3].map(function (k) { return '<span class="bstar' + (k <= r.stars ? ' on' : '') + '" style="--d:' + k + '">★</span>'; }).join('') +
         '</div>' : '') +
-        (r.genre === 'speed' ? '<p class="speed-score"><b>' + r.correct + '</b> ' +
+        (r.genre && GN.get(r.genre) && GN.get(r.genre).timed ? '<p class="speed-score"><b>' + r.correct + '</b> ' +
         P.ui.plural(r.correct, 'правильна відповідь', 'правильні відповіді', 'правильних відповідей') + ' за 60 секунд</p>' +
         '<p class="train-score">' + (r.newRecord ? '<span class="chip chip-card">новий рекорд</span>' : 'Рекорд: ' + r.record) + '</p>'
         : '<p class="train-score">' + r.correct + ' з ' + r.total + ' правильно' +
@@ -946,6 +826,5 @@
   }
 
   P.game = { start: start, startTest: startTest, active: function () { return !!G; }, stop: stop,
-    GENRES: GENRES, QUIZ_GENRES: QUIZ_GENRES, TRAIN_GENRES: TRAIN_GENRES,
-    activeQuiz: activeQuiz, quizHref: quizHref, sweep: sweep, renderResult: renderResult, sample: sample, sampleTopics: sampleTopics, shuffle: shuffle, last: null, MODES: MODES };
+    activeQuiz: activeQuiz, quizHref: quizHref, sweep: sweep, renderResult: renderResult, last: null, MODES: MODES };
 })(window.Pravopys = window.Pravopys || {});
