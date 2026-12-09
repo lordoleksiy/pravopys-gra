@@ -28,7 +28,7 @@ const AI_WORDS = CAP.map(([f, r, e]) => ({ full: f, display: '_' + f.slice(1), a
   .concat([{ full: 'не знаю', display: 'не_знаю', answer: ' ', options: [' ', '—'], rule: 'r1', paragraph: '§ 49', explanation: 'окремо' }]);
 // «Словник»: відомі всі правильні форми і, як у справжнього LanguageTool, «київ».
 const KNOWN = new Set(CAP.map(c => c[0]).concat(LOW.map(c => c[0]), ['київ']));
-let batchCalls = 0, aiBody = null;
+let batchCalls = 0, aiBody = null, aiCalls = 0;
 
 (async () => {
   const b = await chromium.launch();
@@ -69,7 +69,9 @@ let batchCalls = 0, aiBody = null;
     r.fulfill({ json: { matches }, headers: { 'access-control-allow-origin': '*' } });
   });
   await ctx.route('https://openrouter.ai/**', r => {
-    aiBody = JSON.parse(r.request().postData());
+    aiBody = JSON.parse(r.request().postData()); aiCalls++;
+    // Перша відповідь — як у моделі, що витратила ліміт на міркування: content порожній.
+    if (aiCalls === 1) return r.fulfill({ json: { choices: [{ message: { content: null }, finish_reason: 'length' }] }, headers: { 'access-control-allow-origin': '*' } });
     const content = JSON.stringify({
       topic: { title: 'Велика буква', color: 'violet', paragraphs: '§ 49–50' },
       rules: [
@@ -94,6 +96,8 @@ let batchCalls = 0, aiBody = null;
   const t0 = Date.now();
   await page.click('#ai-go');
   await page.waitForSelector('#ai-save-topic', { timeout: 30000 });
+  ok('порожня відповідь ШІ — автоматичний повтор', aiCalls === 2, 'calls=' + aiCalls);
+  ok('запит без міркувань і з лімітом', aiBody.reasoning && aiBody.reasoning.exclude === true && aiBody.max_tokens >= 8000);
   ok('промпт описує механіку жанрів і відмову', /Знайди помилку/.test(aiBody.messages[0].content) && /reject/.test(aiBody.messages[0].content));
   const items = await page.$$eval('[data-ai-item]', xs => xs.map(x => [x.closest('li').querySelector('.pick-word').textContent, x.checked, x.disabled, x.closest('li').querySelector('.word-note').textContent]));
   ok('15 пропозицій', items.length === 15, items.length);

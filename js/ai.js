@@ -52,15 +52,6 @@
 
   function fixApos(s) { return String(s == null ? '' : s).replace(/['’`]/g, APOS).trim(); }
 
-  /** Витягає JSON з відповіді моделі (навіть якщо його обгорнуто в ```json). */
-  function parseJson(text) {
-    var t = String(text || ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
-    if (a < 0 || b <= a) throw new Error('ШІ відповів не у форматі JSON. Спробуйте ще раз.');
-    var j = JSON.parse(t.slice(a, b + 1));
-    if (!j || !Array.isArray(j.words)) throw new Error('ШІ не повернув список слів. Спробуйте ще раз.');
-    return j.words;
-  }
-
   /** Сирий запис моделі → слово у форматі Таблиці (без id). */
   function toWord(x, topic) {
     var answer = fixApos(x.answer);
@@ -81,7 +72,17 @@
     };
   }
 
-  /** Один запит до OpenRouter; повертає текст відповіді моделі. */
+  /** Текст відповіді: content буває рядком, масивом частин або null (тоді — у reasoning). */
+  function messageText(msg) {
+    if (!msg) return '';
+    var c = msg.content;
+    if (Array.isArray(c)) c = c.map(function (p) { return typeof p === 'string' ? p : (p && p.text) || ''; }).join('');
+    c = String(c || '');
+    if (c.indexOf('{') < 0 && typeof msg.reasoning === 'string') c = msg.reasoning;
+    return c;
+  }
+
+  /** Один запит до OpenRouter; повертає { text, finish }. */
   function chat(text, temperature) {
     var k = key();
     if (!k) return Promise.reject(new Error('Вставте ключ OpenRouter.'));
@@ -94,18 +95,20 @@
         'Authorization': 'Bearer ' + k, 'Content-Type': 'application/json',
         'HTTP-Referer': location.origin + location.pathname, 'X-Title': 'Pravopys-gra'
       },
+      // Міркування моделі не потрібні: інакше вони з'їдають ліміт, і content приходить порожнім.
       body: JSON.stringify({
-        model: model(), temperature: temperature, response_format: { type: 'json_object' },
+        model: model(), temperature: temperature, max_tokens: 16000,
+        reasoning: { effort: 'low', exclude: true }, response_format: { type: 'json_object' },
         messages: [{ role: 'user', content: text }]
       })
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
+        if (timer) clearTimeout(timer);
         if (r.status === 401) throw new Error('OpenRouter не прийняв ключ. Перевірте його на вкладці «Налаштування».');
         if (r.status === 402) throw new Error('На рахунку OpenRouter закінчились кошти.');
-        if (!r.ok) throw new Error('OpenRouter: ' + ((j.error && j.error.message) || 'HTTP ' + r.status));
-        var msg = j.choices && j.choices[0] && j.choices[0].message;
-        if (timer) clearTimeout(timer);
-        return String((msg && msg.content) || '');
+        if (!r.ok || j.error) throw new Error('OpenRouter: ' + ((j.error && j.error.message) || 'HTTP ' + r.status));
+        var ch = j.choices && j.choices[0];
+        return { text: messageText(ch && ch.message), finish: (ch && (ch.finish_reason || ch.native_finish_reason)) || '' };
       });
     }, function (e) {
       if (timer) clearTimeout(timer);
@@ -113,11 +116,38 @@
     });
   }
 
+  /** JSON-об'єкт з тексту моделі (також з ```json … ```), або null. */
+  function extractJson(text) {
+    var t = String(text || '').replace(/```(?:json)?/gi, ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a < 0 || b <= a) return null;
+    try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; }
+  }
+
+  /**
+   * Запит, що має повернути JSON, який проходить valid(j). Невдалу відповідь повторюємо один раз;
+   * якщо й друга невдала — помилка з причиною (обрізано за лімітом, порожньо, початок відповіді).
+   */
+  function askJson(text, temperature, valid) {
+    function once() {
+      return chat(text, temperature).then(function (r) {
+        var j = extractJson(r.text);
+        return { j: j && valid(j) ? j : null, r: r };
+      });
+    }
+    return once().then(function (x) { return x.j ? x : once(); }).then(function (x) {
+      if (x.j) return x.j;
+      var why = x.r.finish === 'length' ? 'відповідь обрізано за лімітом довжини'
+        : !x.r.text.trim() ? 'відповідь порожня' : 'початок відповіді: «' + x.r.text.trim().slice(0, 80) + '…»';
+      throw new Error('ШІ відповів не у форматі JSON (' + why + '). Спробуйте ще раз або іншу модель у «Налаштуваннях».');
+    });
+  }
+
   /** Запит до OpenRouter. Повертає масив слів (ще без автоперевірки). */
   function generate(topicId, count, wish) {
     var topic = P.content.topic(topicId);
     if (!topic) return Promise.reject(new Error('Оберіть тему.'));
-    return chat(prompt(topic, count, wish), 0.4).then(parseJson).then(function (list) {
+    return askJson(prompt(topic, count, wish), 0.4, function (j) { return Array.isArray(j.words); }).then(function (j) {
+      var list = j.words;
       var seen = {};
       P.content.wordsOf(topicId).forEach(function (w) { seen[P.wordcheck.normalize(w.full)] = 1; });
       return list.map(function (x) { return toWord(x || {}, topic); }).filter(function (w) {
@@ -195,10 +225,9 @@
   function generateTopic(title, wish) {
     title = String(title || '').trim();
     if (!title) return Promise.reject(new Error('Введіть назву теми.'));
-    return chat(topicPrompt(title, wish), 0.4).then(function (text) {
-      var t = String(text || ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
-      if (a < 0 || b <= a) throw new Error('ШІ відповів не у форматі JSON. Спробуйте ще раз.');
-      var j = JSON.parse(t.slice(a, b + 1));
+    return askJson(topicPrompt(title, wish), 0.4, function (j) {
+      return !!j.reject || (!!j.topic && Array.isArray(j.rules) && Array.isArray(j.words));
+    }).then(function (j) {
       if (j && j.reject) throw new Error('Ця тема не підходить для гри: ' + String(j.reject).trim());
       if (!j || !j.topic || !Array.isArray(j.rules) || !Array.isArray(j.words)) throw new Error('ШІ не повернув тему, правила й слова. Спробуйте ще раз.');
       var colors = Object.keys(P.content.PALETTE);
@@ -241,9 +270,7 @@
       'Лише емоджі з Unicode 13 або старших версій, по одному в елементі масиву. Нічого, що підказує написання (літер, цифр-підказок).',
       'Відповідай ЛИШЕ JSON без пояснень: {"emoji":["🌿","🍃"]}'
     ].join('\n');
-    return chat(text, 0.7).then(function (t) {
-      var a = t.indexOf('{'), b = t.lastIndexOf('}');
-      var j = a >= 0 && b > a ? JSON.parse(t.slice(a, b + 1)) : null;
+    return askJson(text, 0.7, function (j) { return Array.isArray(j.emoji); }).then(function (j) {
       var seen = {}, out = [];
       ((j && j.emoji) || []).forEach(function (e) {
         var v = P.util.cleanEmoji(e).value;
