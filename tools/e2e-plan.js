@@ -185,7 +185,8 @@ const STUB_JS = `(function (P) {
   const x = lastPost('Учень Перший');
   // правильних: 3 + 1 + 2 + 1 = 7; g = (сума 1/варіантів choose + 3·1/3 + 0) / 12
   const g = (a1.words.filter(q => q.genre === 'choose').reduce((s, q) => s + 1 / q.options.length, 0) + 1) / 12;
-  const exp = Math.max(1, Math.min(12, Math.floor(12 * (7 - g * 12) / (12 - g * 12) + 0.5 + 1e-9)));
+  const k = 0.5; // GUESS_WEIGHT у grade.js
+  const exp = Math.max(1, Math.min(12, Math.floor(12 * (7 - k * g * 12) / (12 - k * g * 12) + 0.5 + 1e-9)));
   ok('оцінка з g кожного питання (§ 6)', !!x && x.get(E('correct')) === '7' && x.get(E('score')) === String(exp), x && x.get(E('score')) + ' ≠ ' + exp);
   const words1 = x.get(E('words')).split(';');
   ok('поле «Слова»: жанр, відмінний від choose, — префіксом', words1.length === 12 && words1.slice(0, 6).every(w => /^apostrophe-/.test(w)) &&
