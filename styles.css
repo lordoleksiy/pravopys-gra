@@ -747,6 +747,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
 .field-row .field { flex: 1 1 140px; }
 .radio-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .radio-off { opacity: .55; }
+.radio > small { flex: 1 1 0; min-width: 0; } /* довгий опис переноситься сам, назва варіанта — ні */
 .sub-form { padding-left: 26px; }
 .bblock { border: var(--line); border-radius: var(--r-field); padding: 10px 12px; margin: 0 0 12px; }
 .bblock-head { display: flex; align-items: center; gap: 8px; font-weight: 700; }

@@ -235,6 +235,120 @@
     return out;
   }
 
+  // ---------- детектори орфограм (етап 10, § 9.11) ----------
+  // Один інтерфейс для тексту й автоперевірки: detect(topicId, слово) знаходить місця орфограм теми в
+  // правильно написаному слові — і з орфограмою (мʼята), і без неї (свято). Кожне місце перевіряється
+  // тим самим ruleCheck (рівень 2), тож правила тем живуть в одному місці.
+  // spot: { at, len, answer, ruleId?, explain? } — у слові s замість s.substr(at, len) стоїть пропуск.
+  var IOTA_RE = /[яюєї]/;
+  function apostropheSpots(s) {
+    var out = [];
+    for (var i = 1; i < s.length; i++) {
+      if (s[i] === APOS && i < s.length - 1) out.push({ at: i, len: 1, answer: APOS });
+      else if (IOTA_RE.test(s[i]) && (LABIAL + 'р').indexOf(s[i - 1]) >= 0) out.push({ at: i, len: 0, answer: NOTHING });
+    }
+    return out;
+  }
+
+  function softSignSpots(s) {
+    var out = [];
+    for (var i = 1; i < s.length; i++) {
+      if (s[i] === 'ь') out.push({ at: i, len: 1, answer: 'ь' });
+      else if (s[i] === 'й' && s[i + 1] === 'о' && VOWELS.indexOf(s[i - 1]) >= 0) {
+        out.push({ at: i, len: 1, answer: 'й', ruleId: 'soft-sign-o', explain: 'Після голосного перед о пишемо й.' });
+      } else if (s[i - 1] === 'н' && (/^[жчшщ]/.test(s.slice(i)) || /^(ськ|ств)/.test(s.slice(i)))) {
+        out.push({ at: i, len: 0, answer: NOTHING });
+      }
+    }
+    return out;
+  }
+
+  // Прикметники й іменники, де група ст/зд/жд + н/л спрощується; дієслова на -нути (тріск → тріснути).
+  var SIMPL_ADJ = /^(н(ий|ій|а|е|і|ого|ому|им|их|ими|у|ю|ої|ою|о|ість|ості|ик|ика|ики|иця|евий|ева|еве|еві|евого)|лив)/;
+  var SIMPL_VERB = /^ну(ти|тися|в|вся|ла|ло|ли|вши)$/;
+  // Слова, які лише схожі на спрощення: т чи д тут ніколи не було (ясний, весна, гаснути).
+  var SIMPL_STOP = ['ясн', 'красн', 'прісн', 'тісн', 'масн', 'рясн', 'весн', 'сосн', 'лісн', 'кисн', 'гасн', 'висн',
+    'мисл', 'промисл', 'пасл', 'посл', 'смисл', 'числ', 'весл', 'масл', 'ремесл', 'русл', 'гусл', 'тесл', 'кресл'];
+  function simplificationSpots(s) {
+    var out = [];
+    for (var i = 1; i < s.length - 1; i++) {
+      var two = s.slice(i - 1, i + 1), next = s[i + 1];
+      // Т або Д збереглися (текст правильний): кістлявий, шістнадцять, туристський.
+      if ((two === 'ст' || two === 'зд' || two === 'жд') && (next === 'н' || next === 'л' || s.slice(i + 1, i + 4) === 'ськ')) {
+        out.push({ at: i, len: 1, answer: s[i] });
+        continue;
+      }
+      if ('сзж'.indexOf(s[i]) < 0) continue;
+      var before = s.slice(0, i + 1), after = s.slice(i + 1);
+      if (SIMPL_STOP.some(function (p) { return s.indexOf(p) >= 0; })) continue;
+      if (s[i] === 'с' && SIMPL_VERB.test(after) && i >= 2) { out.push({ at: i + 1, len: 0, answer: NOTHING }); continue; }
+      if (s[i] === 'з' && SIMPL_VERB.test(after) && /[ия]з$/.test(before)) { out.push({ at: i + 1, len: 0, answer: NOTHING }); continue; }
+      if (!SIMPL_ADJ.test(after)) continue;
+      // з і ж — лише в коренях, де справді був д: їзд (виїзний), тиждень (тижневий).
+      if ((s[i] === 'з' && !/їз$/.test(before)) || (s[i] === 'ж' && !/тиж$/.test(before))) continue;
+      if (s[i] === 'с' && i < 2) continue;
+      out.push({ at: i + 1, len: 0, answer: NOTHING });
+    }
+    return out;
+  }
+
+  var DBL_LETTERS = 'бвгґджзклмнпрстфхцчшщ';
+  function doublingSpots(s) {
+    var out = [];
+    for (var i = 0; i < s.length - 1; i++) {
+      if (s[i] === s[i + 1] && DBL_LETTERS.indexOf(s[i]) >= 0) {
+        var a = s.slice(i + 2);
+        out.push({ at: i, len: 2, answer: s[i] + s[i],
+          ruleId: s[i] === 'н' && /^(и|і|я|а|е|о|у)/.test(a) && i > 0 && VOWELS.indexOf(s[i - 1]) >= 0 && !/^[яюєі]$/.test(a.charAt(0)) ? 'doubling-suffix' : '' });
+        i++;
+      }
+    }
+    // Свідомо одна літера: кутя, свиня, статей; родовий множини на -ань (знань); -аний, -яний, -иний.
+    var k = DBL_NO_LONG.indexOf(s) >= 0 ? s.search(/[аеиіоуяюєї][дтзсцлнжчш](?=[яюєі]|ей$)/) + 1 : 0;
+    if (k > 0) out.push({ at: k, len: 1, answer: s[k] });
+    else if (s.length >= 5 && /[ая]нь$/.test(s)) out.push({ at: s.length - 2, len: 1, answer: 'н' });
+    else if (s.length >= 6 && /[аяиї]ний$/.test(s)) {
+      out.push({ at: s.length - 3, len: 1, answer: 'н', explain: 'Одну н пишемо в суфіксах -ан-, -ян-, -ин- прикметників (деревʼяний, орлиний).' });
+    }
+    return out;
+  }
+
+  var SPOTS = { apostrophe: apostropheSpots, 'soft-sign': softSignSpots, simplification: simplificationSpots, doubling: doublingSpots };
+
+  function hasDetector(topicId) { return Object.prototype.hasOwnProperty.call(SPOTS, topicId); }
+
+  /**
+   * Місця орфограм теми в правильно написаному слові. Повертає слова-кандидати з одним пропуском:
+   * { topic, display, answer, options, full, ruleId, verdict, note, explain, isException }, найкращі першими:
+   * спершу ті, де орфограму пишуть (ʼ, ь, нн), і ті, що відповідають правилу теми.
+   */
+  function detect(topicId, word) {
+    if (!hasDetector(topicId)) return [];
+    var full = String(word || '').replace(/['’`]/g, APOS).trim();
+    var s = full.toLowerCase();
+    if (!/^[а-щьюяєіїґʼ]+$/.test(s)) return [];
+    var found = SPOTS[topicId](s).map(function (sp) {
+      var display = full.slice(0, sp.at) + '_' + full.slice(sp.at + sp.len);
+      var answer = sp.len ? full.substr(sp.at, sp.len) : NOTHING;
+      if (answer !== NOTHING && answer.toLowerCase() !== sp.answer) answer = sp.answer;
+      var w = { topic: topicId, display: display, answer: answer, full: full, options: optionsFor(topicId, answer, display) || [] };
+      var rc = ruleCheck(w);
+      // Текст — правильне джерело: розбіжність із загальним правилом означає виняток.
+      if (rc.verdict === 'contradicts') { w.isException = true; rc = ruleCheck(w); }
+      else w.isException = rc.ruleId === 'simplification-exceptions' || rc.ruleId === 'doubling-long-no' ||
+        rc.ruleId === 'apostrophe-no-cluster' || rc.ruleId === 'apostrophe-no-soft-r' || rc.ruleId === 'soft-sign-no-n';
+      w.ruleId = rc.ruleId || sp.ruleId || '';
+      w.verdict = rc.verdict;
+      w.note = rc.note;
+      w.explain = sp.explain || '';
+      // Винятки (кінський, свято) цікавіші за звичайні місця в тому самому слові.
+      w.rank = w.isException && rc.verdict !== 'unknown' ? -1 : (answer === NOTHING ? 2 : 0) + (rc.verdict === 'match' || rc.verdict === 'exception' ? 0 : 1);
+      return w;
+    }).filter(function (w) { return w.options.length >= 2 && w.options.indexOf(w.answer) >= 0; });
+    found.sort(function (a, b) { return a.rank - b.rank; });
+    return found;
+  }
+
   // ---------- рівень 3: словник (LanguageTool) ----------
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -330,7 +444,8 @@
         if (it.st.length) { res.autoNote = it.st.join('; '); return res; }
         if (!d.ok) { res.autoNote = 'Немає зʼєднання зі словником — перевірте вручну'; return res; }
         var f = formsOf(w), nk = dictKey(f.right);
-        if (!d.known[nk]) { res.autoNote = 'Словник не знає слова «' + f.right + '»'; return res; }
+        // trustRight: слово взяте з правильного тексту (§ 9.11) — словник лише підтверджує, що інші варіанти — помилки.
+        if (!d.known[nk] && !(opts && opts.trustRight)) { res.autoNote = 'Словник не знає слова «' + f.right + '»'; return res; }
         for (var i = 0; i < f.wrong.length; i++) {
           if (d.known[dictKey(f.wrong[i])]) {
             res.autoNote = 'Варіант «' + f.wrong[i] + '» теж є в словнику — можливо, два правильні написання';
@@ -347,7 +462,7 @@
 
   P.wordcheck = {
     TEMPLATES: TEMPLATES, optionsFor: optionsFor, normalize: normalize, structure: structure,
-    ruleCheck: ruleCheck, dictionary: dictionary, formsOf: formsOf, check: check,
+    ruleCheck: ruleCheck, detect: detect, hasDetector: hasDetector, dictionary: dictionary, formsOf: formsOf, check: check,
     LT_CREDIT_HTML: LT_CREDIT_HTML
   };
 })(window.Pravopys = window.Pravopys || {});
