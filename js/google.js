@@ -439,10 +439,16 @@
   }
 
   /** Читає лист: { header: [...], rows: [[...]] } (rows без заголовка, rows[i] — рядок i + 2). */
-  function readTab(id, tab) {
+  function readTab(id, tab, retried) {
     return api('GET', SHEETS + '/' + id + '/values/' + q(tab + '!A1:AZ5000')).then(function (r) {
       var v = r.values || [];
       return { header: (v[0] || []).map(function (h) { return String(h).trim(); }), rows: v.slice(1) };
+    }, function (e) {
+      // Старa Таблиця без потрібного листа (наприклад tests): додаємо відсутні листи й читаємо ще раз.
+      if (!retried && e && e.status === 400 && /Unable to parse range/i.test(e.message || '') && SHEET_TABS.indexOf(tab) >= 0) {
+        return upgradeContent(id).then(function () { return readTab(id, tab, true); });
+      }
+      throw e;
     });
   }
 
